@@ -1,0 +1,30 @@
+# Unity-generated files, builds, and local editor settings
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/Captures/
+sysinfo.txt
+
+# IDE-generated files and local settings
+/.vs/
+/.idea/
+/.vscode/
+/*.sln
+/*.slnx
+/*.csproj
+/*.unityproj
+/*.user
+/*.userprefs
+/*.suo
+
+# Blender backups, Python caches, and OS metadata
+*.blend[0-9]*
+__pycache__/
+.DS_Store
+Thumbs.db
