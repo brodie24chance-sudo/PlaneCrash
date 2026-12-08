@@ -16,7 +16,7 @@ namespace PlaneCrash
     /// Also does lift and drag, engine thrust and contact with the ground.
     /// </summary>
     [BurstCompile(FloatPrecision.Standard, FloatMode.Default)]
-    public struct StepJob : IJob
+    public partial struct StepJob : IJob
     {
         public float dt;
         public int substeps;
@@ -40,12 +40,22 @@ namespace PlaneCrash
         public NativeArray<float> slam;           // hardest speed each node met the ground at this step
         [ReadOnly] public NativeArray<int2> contacts;   // node and beam pairs that may touch
 
+        // holding the airframe rigid in clean flight (see Rigid.cs)
+        public float rigidity;
+        [ReadOnly] public NativeArray<float3> shapeRest;
+        [ReadOnly] public NativeArray<float> shapeWeight;
+        public NativeArray<quaternion> shapeTurn;
+        public NativeArray<float> shapeOut;
+        float hold;
+
         const float Gravity = 9.81f;
         const float Air = 1.1f;
 
         public void Execute()
         {
             float h = dt / substeps;
+            hold = rigidity;
+            shapeOut[0] = 0f;
             SampleGround();
             for (int s = 0; s < substeps; s++)
             {
@@ -59,6 +69,7 @@ namespace PlaneCrash
                 }
                 SolveBeams(h, (s & 1) == 0);
                 if ((s & 1) == 0) Pieces(h);
+                if (hold > 0f) HoldShape(hold);
                 Contacts(h);
                 for (int i = 0; i < pos.Length; i++)
                 {
@@ -239,6 +250,12 @@ namespace PlaneCrash
                 float surface = baseHeight + ground.Delta(p.x, p.z);
                 float pen = (float)(surface + n.radius - exact.y);
                 if (pen <= 0) continue;
+                // the airframe itself has met the ground: from here on it is a soft body again
+                if (shapeWeight[i] > 0f)
+                {
+                    hold = 0f;
+                    shapeOut[0] = 1f;
+                }
 
                 float3 move = (float3)(exact - prev[i]);
                 // how violently this node met the ground: mostly speed into it, but very fast sliding rips things too

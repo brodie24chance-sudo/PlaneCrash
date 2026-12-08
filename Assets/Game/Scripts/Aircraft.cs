@@ -117,6 +117,7 @@ namespace PlaneCrash
             velocity = velocity0;
             airspeed = speed;
             UpdateState(0f);
+            InitRigid();
         }
 
         int Ring(float z)
@@ -155,6 +156,7 @@ namespace PlaneCrash
             for (int i = 0; i < slam.Length; i++) slam[i] = 0f;
             FlyByWire(dt, input);
             UpdateSystems(dt, input);
+            UpdateRigidity(dt);
             FindContacts(dt);
 
             new StepJob
@@ -170,7 +172,10 @@ namespace PlaneCrash
                 soil = soil, soilAt = soilAt,
                 beams = beams, panels = panels, engines = engines,
                 broken = broken, impacts = impacts, slam = slam,
-                contacts = contacts.AsArray()
+                contacts = contacts.AsArray(),
+                rigidity = rigidity,
+                shapeRest = shapeRest, shapeWeight = shapeWeight,
+                shapeTurn = shapeTurn, shapeOut = shapeOut
             }.Run();
 
             Shock();
@@ -181,6 +186,7 @@ namespace PlaneCrash
             Tear(dt);
             brokenCount += broken.Length;
             if (broken.Length > 0) Split();
+            NoteDamage();
             UpdateState(dt);
         }
 
@@ -476,6 +482,7 @@ namespace PlaneCrash
             burnt.Dispose();
             aflame.Dispose();
             DisposeCollision();
+            DisposeRigid();
         }
     }
 }
