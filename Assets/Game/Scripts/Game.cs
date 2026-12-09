@@ -194,7 +194,7 @@ namespace PlaneCrash
             foreach (var boom in effects.booms)
             {
                 float away = Vector3.Distance(eye.transform.position, boom.at);
-                sound.Blast(away, boom.size, boom.at.y - GroundField.BaseHeight(boom.at.x, boom.at.z) < 15f, boom.sound);
+                sound.Blast(boom.at, away, boom.size, boom.at.y - GroundField.BaseHeight(boom.at.x, boom.at.z) < 15f, boom.sound);
                 atmosphere.Kick(boom.size * 75f / (away + 45f));
             }
             effects.booms.Clear();
@@ -211,7 +211,9 @@ namespace PlaneCrash
             effects.Draw();
             dummyView.Draw(dummies, eye.transform.position);
             Vector3 ear = eye.transform.position;
-            sound.Update(aircraft, effects.Roar(ear), effects.Hiss(ear), ear, timeScale, Time.deltaTime);
+            float roar = effects.Roar(ear, out Vector3 flameAt);
+            float hiss = effects.Hiss(ear, out Vector3 fuelAt);
+            sound.Update(aircraft, roar, flameAt, hiss, fuelAt, ear, timeScale, Time.deltaTime);
             atmosphere.Update(aircraft.centre, Time.deltaTime);
         }
 
