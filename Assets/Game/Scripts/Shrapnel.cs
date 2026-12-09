@@ -16,7 +16,7 @@ namespace PlaneCrash
     /// </summary>
     public class Shrapnel : IDisposable
     {
-        public enum Kind { Paint, Metal, Primer, Charred, Earth, RedBag, BlueBag, Navy, Insulation, Tube, Seat, Paper, Count }
+        public enum Kind { Paint, Metal, Primer, Charred, Earth, RedBag, BlueBag, Navy, Insulation, Tube, Seat, Paper, Wood, Leaf, Count }
 
         // shapes 0..2 are bent sheets, then a lump, a box, a tube and a seat
         const int Max = 5000, Lumpy = 3, Boxy = 4, Rod = 5, Chair = 6, Shapes = 7, Batch = 1000;
@@ -50,18 +50,20 @@ namespace PlaneCrash
                 (new Vector3(0.22f, -0.22f, 0), new Vector3(0.06f, 0.34f, 0.45f)), (new Vector3(-0.22f, -0.22f, 0), new Vector3(0.06f, 0.34f, 0.45f)));
 
             var shader = Shader.Find("Universal Render Pipeline/Lit");
-            Make(Kind.Paint, new Color(0.80f, 0.81f, 0.82f), 0.1f, 0.55f);
-            Make(Kind.Metal, new Color(0.62f, 0.64f, 0.67f), 0.85f, 0.45f);
+            Make(Kind.Paint, new Color(0.64f, 0.65f, 0.67f), 0.1f, 0.4f);
+            Make(Kind.Metal, new Color(0.44f, 0.45f, 0.48f), 0.85f, 0.35f);
             Make(Kind.Primer, new Color(0.42f, 0.47f, 0.22f), 0.2f, 0.3f);
             Make(Kind.Charred, new Color(0.045f, 0.04f, 0.037f), 0.3f, 0.25f);
-            Make(Kind.Earth, new Color(0.22f, 0.15f, 0.09f), 0f, 0.05f);
+            Make(Kind.Earth, new Color(0.30f, 0.24f, 0.13f), 0f, 0.05f);
             Make(Kind.RedBag, new Color(0.45f, 0.06f, 0.05f), 0f, 0.3f);
             Make(Kind.BlueBag, new Color(0.05f, 0.11f, 0.30f), 0f, 0.3f);
             Make(Kind.Navy, new Color(0.07f, 0.20f, 0.45f), 0.1f, 0.65f);
             Make(Kind.Insulation, new Color(0.78f, 0.60f, 0.20f), 0f, 0.1f);
             Make(Kind.Tube, new Color(0.30f, 0.31f, 0.34f), 0.8f, 0.4f);
             Make(Kind.Seat, new Color(0.07f, 0.11f, 0.24f), 0f, 0.15f);
-            Make(Kind.Paper, new Color(0.88f, 0.87f, 0.83f), 0f, 0.1f);
+            Make(Kind.Paper, new Color(0.70f, 0.69f, 0.64f), 0f, 0.1f);
+            Make(Kind.Wood, new Color(0.40f, 0.27f, 0.14f), 0f, 0.08f);
+            Make(Kind.Leaf, new Color(0.09f, 0.19f, 0.07f), 0f, 0.08f);
 
             void Make(Kind kind, Color colour, float metallic, float smoothness)
             {
@@ -137,14 +139,14 @@ namespace PlaneCrash
         public void Add(Vector3 position, Vector3 velocity, float size, Kind kind, float burn = 0f)
         {
             int shape = kind == Kind.RedBag || kind == Kind.BlueBag ? Boxy : kind == Kind.Earth ? Lumpy
-                : kind == Kind.Tube ? Rod : kind == Kind.Seat ? Chair : Random.Range(0, 3);
+                : kind == Kind.Tube || kind == Kind.Wood ? Rod : kind == Kind.Seat ? Chair : Random.Range(0, 3);
             quaternion rotation = Random.rotationUniform;
             pieces[next] = new Piece
             {
                 position = position, velocity = velocity,
                 rotation = rotation, axis = Random.onUnitSphere, spin = math.radians(Random.Range(120f, 900f)),
                 size = size, burn = burn,
-                light = (byte)(kind == Kind.Paper || kind == Kind.Insulation ? 1 : 0),
+                light = (byte)(kind == Kind.Paper || kind == Kind.Insulation || kind == Kind.Leaf ? 1 : 0),
                 group = (int)kind * Shapes + shape
             };
             matrices[next] = float4x4.TRS(position, rotation, size);

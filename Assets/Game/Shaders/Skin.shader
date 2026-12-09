@@ -1,4 +1,5 @@
-// The aircraft's paintwork. Vertex colour red holds how badly that spot is bent, green how burnt it is.
+// The aircraft's paintwork. Vertex colour red holds how badly that spot is bent, green how burnt it is,
+// blue how much fire is on it and alpha how much earth has been thrown over it.
 // UV1 is where the point sat on the undamaged aircraft, so seams, rivets and grime stay on the metal
 // however it folds. Bent metal turns faceted and scraped; the back of a panel shows primer and framing.
 Shader "PlaneCrash/Skin"
@@ -14,6 +15,7 @@ Shader "PlaneCrash/Skin"
         _Emission ("Emission", Float) = 0
         _BackColor ("Back colour", Color) = (0.50,0.55,0.28,1)
         _Panels ("Seams: 0 none, 1 hull, 2 wing, 3 fin", Float) = 0
+        _SeeLess ("Only half fades when seeing inside", Float) = 0
     }
 
     SubShader
@@ -31,7 +33,16 @@ Shader "PlaneCrash/Skin"
             float _Smoothness;
             float _Emission;
             float _Panels;
+            float _SeeLess;
         CBUFFER_END
+
+        float _SeeInside;     // set for every material at once: leave out most pixels
+        void LookThrough(float4 positionCS)
+        {
+            uint2 pixel = (uint2)positionCS.xy;
+            uint left = _SeeLess > 0.5 ? (pixel.x & 1) ^ 1 : (pixel.x | pixel.y) & 1;
+            if (_SeeInside > 0.5 && left != 0) discard;
+        }
         ENDHLSL
 
         Pass
@@ -71,7 +82,7 @@ Shader "PlaneCrash/Skin"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
-                float3 hurt : TEXCOORD3;     // bent, burnt, on fire
+                float4 hurt : TEXCOORD3;     // bent, burnt, on fire, muddy
                 float fog : TEXCOORD4;
                 float3 rest : TEXCOORD5;
             };
@@ -84,7 +95,7 @@ Shader "PlaneCrash/Skin"
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = v.uv;
-                o.hurt = v.color.rgb;
+                o.hurt = v.color;
                 o.fog = ComputeFogFactor(p.positionCS.z);
                 o.rest = v.rest;
                 return o;
@@ -138,6 +149,7 @@ Shader "PlaneCrash/Skin"
 
             half4 frag(Varyings i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) : SV_Target
             {
+                LookThrough(i.positionCS);
                 bool front = IS_FRONT_VFACE(face, true, false);
                 float3 viewDir = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float3 n = normalize(i.normalWS);
@@ -232,6 +244,27 @@ Shader "PlaneCrash/Skin"
                     albedo *= 1.0 - soot * 0.55;
                     smooth *= 1.0 - damage * 0.45;
                     emission *= 1.0 - damage;
+                }
+
+                // ploughed through a field: a brown film, clots caked on and streaks dragged back, with
+                // the paint scored to bare metal where it has been ground along
+                float dirty = saturate(i.hurt.w);
+                if (dirty > 0.02)
+                {
+                    // drawn out fore and aft, as spray thrown back would be
+                    float3 swept = rest * float3(1.0, 1.0, 0.38);
+                    float splash = Noise(swept * 1.9 + 3.1) * 0.42 + Noise(swept * 6.0) * 0.36 + Noise(rest * 17.0) * 0.22;
+                    float caked = smoothstep(0.73 - dirty * 0.38, 0.79 - dirty * 0.34, splash) * smoothstep(0.18, 0.6, dirty);
+                    float dragged = Noise(rest * float3(7.0, 7.0, 0.3) + 41.0) * 0.7 + Noise(rest * float3(23.0, 23.0, 0.9)) * 0.3;
+                    float streaks = smoothstep(0.66 - dirty * 0.2, 0.76 - dirty * 0.14, dragged) * dirty;
+                    float film = saturate(dirty * 1.5) * (0.4 + 0.5 * Noise(rest * 0.8 + 9.0));
+                    albedo = lerp(albedo, float3(0.15, 0.105, 0.062), film);
+                    albedo = lerp(albedo, float3(0.070, 0.044, 0.022) * (0.55 + 0.9 * Noise(rest * 23.0)), max(caked, streaks * 0.85) * 0.94);
+                    float scored = smoothstep(0.74, 0.84, Noise(rest * float3(31.0, 31.0, 1.4) + 5.0)) * smoothstep(0.55, 0.9, dirty) * (1.0 - caked);
+                    albedo = lerp(albedo, float3(0.30, 0.31, 0.33), scored);
+                    smooth *= 1.0 - max(film, caked) * 0.85;
+                    metallic *= 1.0 - max(film * 0.7, caked);
+                    emission *= 1.0 - dirty;
                 }
 
                 if (burnt > 0.01)
@@ -337,7 +370,7 @@ Shader "PlaneCrash/Skin"
             #pragma vertex vert
             #pragma fragment frag
             float4 vert(float4 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS.xyz); }
-            half frag(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            half frag(float4 positionCS : SV_POSITION) : SV_Target { LookThrough(positionCS); return positionCS.z; }
             ENDHLSL
         }
 
@@ -360,7 +393,7 @@ Shader "PlaneCrash/Skin"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            half4 frag(Varyings i) : SV_Target { LookThrough(i.positionCS); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }

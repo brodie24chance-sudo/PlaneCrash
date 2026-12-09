@@ -8,6 +8,7 @@ Shader "PlaneCrash/Puff"
         _Mode ("0 smoke, 1 flame, 2 glow", Float) = 0
         _Glow ("Brightness", Float) = 1
         _Softness ("Soft against surfaces (m)", Float) = 2
+        _Aging ("Greying with age", Float) = 0
     }
     SubShader
     {
@@ -29,7 +30,7 @@ Shader "PlaneCrash/Puff"
 
             TEXTURE2D(_Atlas); SAMPLER(sampler_Atlas);
             CBUFFER_START(UnityPerMaterial)
-                float _Mode, _Glow, _Softness;
+                float _Mode, _Glow, _Softness, _Aging;
             CBUFFER_END
             float4 _FirePos[8];     // position, reach
             float4 _FireColor[8];
@@ -113,7 +114,7 @@ Shader "PlaneCrash/Puff"
                     return half4((shine * ComputeFogIntensity(i.depthFog.y) + float3(0.012, 0.010, 0.009) * cover) * soft, cover * soft);
                 }
 
-                float alpha = saturate((s.a - age * 0.38 * (1.0 - churn.b)) * 1.4) * i.color.a * soft;
+                float alpha = saturate((s.a - age * 0.14 * (1.0 - churn.b)) * 1.5) * i.color.a * soft;
                 if (alpha < 0.002) discard;
 
                 float2 slope = s.rg * 2.0 - 1.0;
@@ -135,7 +136,8 @@ Shader "PlaneCrash/Puff"
                     float fall = saturate(1.0 - far / _FirePos[k].w);
                     light += _FireColor[k].rgb * fall * fall * saturate(dot(n, to / max(far, 0.1)) * 0.5 + 0.65);
                 }
-                float3 colour = i.color.rgb * light * (0.78 + s.b * 0.42) * _Glow;
+                float3 albedo = i.color.rgb + (churn.b * 0.8 + 0.4) * age * _Aging;
+                float3 colour = albedo * light * (0.66 + s.b * 0.66) * _Glow;
                 colour = MixFog(colour, i.depthFog.y);
                 return half4(colour * alpha, alpha);
             }

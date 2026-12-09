@@ -10,20 +10,26 @@ namespace PlaneCrash
     public partial class Aircraft
     {
         readonly List<float4> blasts = new List<float4>();      // position, size
+        readonly List<bool> pierces = new List<bool>();         // goes through the tail too
         int blastsSet;
 
         /// <summary>Applied during the next step.</summary>
-        public void QueueBlast(float3 at, float size) => blasts.Add(new float4(at, size));
+        public void QueueBlast(float3 at, float size, bool pierce = false)
+        {
+            blasts.Add(new float4(at, size));
+            pierces.Add(pierce);
+        }
 
         void ApplyBlasts()
         {
             if (blasts.Count == 0) return;
             EnsureFragments();
-            foreach (float4 blast in blasts) Detonate(blast.xyz, blast.w);
+            for (int i = 0; i < blasts.Count; i++) Detonate(blasts[i].xyz, blasts[i].w, pierces[i]);
             blasts.Clear();
+            pierces.Clear();
         }
 
-        void Detonate(float3 at, float size)
+        void Detonate(float3 at, float size, bool pierce)
         {
             float inner = 0.6f + 2.8f * size, outer = 3f + 9f * size, shove = outer * 1.35f;
             float salt = math.frac(++blastsSet * 0.7548777f);
@@ -31,7 +37,7 @@ namespace PlaneCrash
             // joints close in give way at once
             foreach (Joint joint in frame.joints)
             {
-                if (joint.torn || joint.name.StartsWith("Gear")) continue;
+                if (joint.torn || (joint.armoured && !pierce) || joint.name.StartsWith("Gear")) continue;
                 int close = 0;
                 foreach (int b in joint.beams)
                     if (math.distance((float3)pos[beams[b].a], at) < inner * 1.25f) close++;
@@ -43,14 +49,14 @@ namespace PlaneCrash
             // what is right there breaks into pieces
             var inside = new List<int>();
             for (int i = 0; i < pos.Length; i++)
-                if (fragmentOf[i] < 0 && frame.part[i] != Part.Gear && math.distance((float3)pos[i], at) < inner) inside.Add(i);
+                if (fragmentOf[i] < 0 && (pierce || !frame.reinforced[i]) && frame.part[i] != Part.Gear && math.distance((float3)pos[i], at) < inner) inside.Add(i);
             int first = fragments.Count;
             var seeds = new List<(int node, int fragment)>();
             foreach (int i in inside)
             {
                 int family = Family(frame.part[i]);
                 int best = -1;
-                float nearest = frame.part[i] == Part.EngineL || frame.part[i] == Part.EngineR ? 2.6f : 2.3f;
+                float nearest = IsEngine(frame.part[i]) ? 2.6f : 2.3f;
                 foreach (var seed in seeds)
                 {
                     if (Family(frame.part[seed.node]) != family) continue;
@@ -90,7 +96,7 @@ namespace PlaneCrash
             {
                 Beam beam = beams[b];
                 var kind = (BeamKind)beam.kind;
-                if (beam.broken != 0 || kind == BeamKind.Axle || kind == BeamKind.Strut) continue;
+                if (beam.broken != 0 || (beam.tough != 0 && !pierce) || kind == BeamKind.Axle || kind == BeamKind.Strut) continue;
                 if (shattered[beam.a] && shattered[beam.b]) continue;   // fragments stay solid lumps
                 float d = math.distance((float3)(pos[beam.a] + pos[beam.b]) * 0.5f, at);
                 if (d >= outer) continue;

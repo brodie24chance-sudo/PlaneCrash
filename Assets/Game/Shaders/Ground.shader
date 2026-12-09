@@ -25,7 +25,10 @@ Shader "PlaneCrash/Ground"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            #include "GrassTint.hlsl"
+
             TEXTURE2D(_GroundDetail); SAMPLER(sampler_GroundDetail);
+            TEXTURE2D(_RunwayScars); SAMPLER(sampler_RunwayScars);     // r scraped, g cracked
             float4 _ScorchSpots[48];      // x, z, radius, when
             float _ScorchCount;
 
@@ -63,6 +66,22 @@ Shader "PlaneCrash/Ground"
                 float2 i = floor(x), f = frac(x);
                 f = f * f * (3.0 - 2.0 * f);
                 return lerp(lerp(Hash(i), Hash(i + float2(1, 0)), f.x), lerp(Hash(i + float2(0, 1)), Hash(i + float2(1, 1)), f.x), f.y);
+            }
+
+            // broken pieces: x is how far from the gap between two of them, y a number for this one
+            float2 Pieces(float2 x)
+            {
+                float2 i = floor(x), f = frac(x);
+                float first = 8.0, second = 8.0, id = 0.0;
+                for (int a = -1; a <= 1; a++)
+                    for (int b = -1; b <= 1; b++)
+                    {
+                        float2 g = float2(a, b);
+                        float d = length(g + float2(Hash(i + g), Hash(i + g + 19.3)) - f);
+                        if (d < first) { second = first; first = d; id = Hash(i + g + 7.7); }
+                        else if (d < second) second = d;
+                    }
+                return float2(second - first, id);
             }
 
             // 1 inside the band, antialiased over one pixel
@@ -138,7 +157,42 @@ Shader "PlaneCrash/Ground"
                 albedo *= 1.0 + grain * closeness + (mid.a - 0.5) * 0.42 + (mid.g - 0.5) * 0.18 * saturate(1.0 - pixel * 0.15) + (broad - 0.5) * 0.34;
                 albedo = max(albedo, 0.002);
 
+                // ---- grassland is never one green: dry and thick patches, and earth showing through
+                float lawn = green * (1.0 - churned) * (1.0 - wood) * (1.0 - farmed * 0.75);
+                if (lawn > 0.01)
+                {
+                    albedo = lerp(albedo, GrassTint(albedo, p, saturate(1.25 - pixel * 0.9)), lawn);
+                    float worn = GNoise(p / 3.7 + 71.0) * 0.6 + GNoise(p * 1.9) * 0.4;
+                    float earth = smoothstep(0.74, 0.86, worn) * lawn * saturate(1.4 - pixel * 0.9);
+                    albedo = lerp(albedo, float3(0.095, 0.068, 0.040) * (0.7 + near.g * 0.6), earth * 0.75);
+                }
+
                 float ax = abs(p.x), az = abs(p.y);
+                float3 tipped = 0;      // broken slabs lie at all angles
+
+                // ---- torn soil: clods and stones tumbled over each other, wet and dry, torn turf among them
+                if (churned > 0.02 && !(ax < 31.0 && az < 1530.0))
+                {
+                    float2 warp = float2(Noise(p * 2.1), Noise(p * 2.1 + 13.1)) - 0.5;
+                    // the edge breaks up into spatter rather than fading out
+                    float torn = saturate((churned * 2.6 - Noise(p * 1.7 + 3.3) * 0.75 - Noise(p * 6.3) * 0.45) * 2.5);
+                    float wet = smoothstep(0.38, 0.66, Noise(p * 0.55 + 21.0) * 0.65 + Noise(p * 2.4) * 0.35);
+                    float3 earth = lerp(float3(0.125, 0.082, 0.045), float3(0.028, 0.018, 0.011), wet);
+                    albedo = lerp(albedo, earth * (0.7 + near.g * 0.6), torn * 0.9);
+
+                    float fine = saturate(1.5 - pixel * 1.6);
+                    float2 clod = Pieces(p * 1.7 + warp * 0.9);
+                    float2 crumb = Pieces(p * 5.5 + warp);
+                    float crevice = 1.0 - smoothstep(0.0, 0.22, clod.x);
+                    float3 lumped = albedo * (0.68 + 0.75 * clod.y) * (0.55 + 0.9 * crumb.y);
+                    lumped *= 1.0 - 0.45 * crevice;
+                    float stone = step(0.94, crumb.y) * smoothstep(0.05, 0.2, crumb.x);
+                    lumped = lerp(lumped, float3(0.13, 0.11, 0.085) * (0.6 + near.g), stone);
+                    float turf = step(0.86, frac(clod.y * 13.7)) * smoothstep(0.55, 0.75, Noise(p * 7.0));
+                    lumped = lerp(lumped, float3(0.045, 0.075, 0.018), turf);
+                    albedo = lerp(albedo, lumped, torn * fine);
+                    tipped = float3(clod.y - 0.5, 0, frac(clod.y * 7.31) - 0.5) * torn * fine * 1.3 * (1.0 - crevice);
+                }
                 if (ax < 31.0 && az < 1530.0)
                 {
                     float w = min(pixel, 2.0);
@@ -160,10 +214,44 @@ Shader "PlaneCrash/Ground"
                     float worn = 0.72 + 0.28 * saturate(near.b * 1.8);
                     tarmac = lerp(tarmac, float3(0.56, 0.57, 0.55), paint * worn);
 
+                    // what has been done to it: pale scrapes drawn out along the way things slid, and cracks
+                    float2 scarAt = float2((p.x + 31.0) / 62.0, (p.y + 1530.0) / 3060.0);
+                    float4 scar = SAMPLE_TEXTURE2D_GRAD(_RunwayScars, sampler_RunwayScars, scarAt, dx / float2(62.0, 3060.0), dy / float2(62.0, 3060.0));
+                    float streak = Noise(float2(p.x * 11.0, p.y * 0.9));
+                    float scraped = saturate(scar.r * 1.5) * saturate(0.25 + streak * 1.2);
+                    tarmac = lerp(tarmac, streak > 0.5 ? float3(0.23, 0.22, 0.20) : float3(0.012, 0.012, 0.013), scraped * 0.85);
                     float on = Band(ax, -1.0, 24.0, w) * Band(az, -1.0, 1500.0, w);
-                    float ground = 1.0 - churned;
-                    albedo = lerp(albedo, lerp(shoulder, tarmac, on), ground);
-                    smooth = 0.22 * on * ground;
+                    float cracked = saturate((scar.g * 1.8 - Noise(p * 6.0) * 0.7) * 1.4);
+                    float broken_ = 0;
+                    float3 rubble = 0;
+                    if (churned > 0.004 || scar.g > 0.02)
+                    {
+                        float2 warp = float2(Noise(p * 1.6), Noise(p * 1.6 + 13.1)) - 0.5;
+                        float2 slab = Pieces(p * 1.05 + warp * 0.8);
+                        float2 grit = Pieces(p * 3.1 + warp);
+                        float fine = saturate(1.4 - pixel * 2.5);
+                        float hurt = saturate(churned * 2.3 + (Noise(p * 0.8) - 0.5) * 0.9 * step(0.004, churned));
+
+                        // crazed like crocodile skin round where it was struck
+                        float web = (1.0 - smoothstep(0.012, 0.055 + pixel, grit.x)) * saturate((scar.g * 2.0 + hurt * 1.5) * (0.4 + Noise(p * 0.7)) - 0.35) * fine;
+                        cracked = max(cracked, web);
+
+                        // holed: slabs split apart, the stone base showing where they have gone altogether
+                        broken_ = smoothstep(0.12, 0.4, hurt);
+                        float gap = (1.0 - smoothstep(0.02 + hurt * 0.09, 0.07 + hurt * 0.2 + pixel, slab.x)) * fine;
+                        float3 lump = float3(0.036, 0.038, 0.043) * (0.6 + slab.y * 0.9) * (0.75 + near.g * 0.5);
+                        float3 gravel = lerp(float3(0.050, 0.040, 0.028), float3(0.17, 0.15, 0.12), grit.y * grit.y) * (0.7 + near.g * 0.6);
+                        gravel *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.18, grit.x)) * fine;
+                        float bare = smoothstep(0.55, 0.72, (hurt - 0.55) * 1.1 + (slab.y - 0.2) * 0.8);
+                        rubble = lerp(lerp(lump, float3(0.006, 0.006, 0.006), gap), gravel, bare);
+                        rubble = lerp(rubble, albedo, saturate((churned - 0.65) * 2.2));
+                        tipped = float3(slab.y - 0.5, 0, frac(slab.y * 7.31) - 0.5) * broken_ * (1.0 - bare) * 1.1 * on * fine;
+                    }
+                    tarmac = lerp(tarmac, float3(0.003, 0.003, 0.003), cracked);
+
+                    float3 paved = lerp(shoulder, tarmac, on);
+                    albedo = lerp(paved, rubble, broken_ * on) * on + lerp(shoulder, albedo, churned) * (1.0 - on);
+                    smooth = 0.22 * on * (1.0 - broken_) * (1.0 - cracked);
                 }
                 // the apron and taxiways beside the runway
                 float apron = max(Band(p.x, 55.0, 150.0, min(pixel, 3.0)) * Band(p.y, -380.0, 380.0, min(pixel, 3.0)),
@@ -204,6 +292,8 @@ Shader "PlaneCrash/Ground"
                     n = normalize(n - float3(slope.x, 0, slope.y) * bump * 1.6);
                 }
                 n = normalize(n + float3(Noise(p * 0.31 + 7.1) - 0.5, 0, Noise(p * 0.31 + 31.9) - 0.5) * (0.1 + churned * 0.7) * saturate(1.0 - pixel * 0.4));
+
+                n = normalize(n + tipped);
 
                 InputData input = (InputData)0;
                 input.positionWS = i.positionWS;

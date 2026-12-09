@@ -113,8 +113,8 @@ namespace PlaneCrash
 
         public void Dispose()
         {
-            UnityEngine.Object.Destroy(sun.gameObject);
-            UnityEngine.Object.Destroy(probe.gameObject);
+            if (sun != null) UnityEngine.Object.Destroy(sun.gameObject);        // stopping Play may get there first
+            if (probe != null) UnityEngine.Object.Destroy(probe.gameObject);
             UnityEngine.Object.Destroy(volumeObject);
             UnityEngine.Object.Destroy(profile);
             UnityEngine.Object.Destroy(sky);

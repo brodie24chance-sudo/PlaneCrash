@@ -10,9 +10,12 @@ namespace PlaneCrash
     /// </summary>
     public partial class Aircraft
     {
-        const int MostStripped = 70;
+        const int MostStripped = 44;
         const float HoleSpeed = 88f;
-        const int MostFrayed = 4;        // sections one torn edge can lose without being flat to the wind
+        const int MostFrayed = 3;        // sections one torn edge can lose without being flat to the wind
+        const float SoundLimit = 110f, TornLimit = 62f, Reach = 4.5f;
+
+        readonly List<float3> wounds = new List<float3>();   // torn places, in the shape it was built
 
         /// <summary>Sections the wind took in the last step: position, then 1 if it came off the cabin.</summary>
         public readonly List<float4> peels = new List<float4>();
@@ -31,13 +34,14 @@ namespace PlaneCrash
         {
             peels.Clear();
             if (stripped >= MostStripped) return;
-            bool hurt = brokenCount > 150;
+            // only the skin round a tear is easy to peel; the rest of a hurt airframe is as strong as ever
+            wounds.Clear();
             foreach (Joint joint in frame.joints)
-                if (joint.torn && !joint.name.StartsWith("Gear")) hurt = true;
-
-            // air speed against the broad side of a part that it takes to start peeling it
-            float limit = hurt ? 55f : 108f;
-            if (airspeed < 40f && !hurt) return;
+            {
+                if (!joint.torn || joint.name.StartsWith("Gear") || joint.name.Contains("engine") || joint.beams.Count == 0) continue;
+                for (int k = 0; k < joint.beams.Count; k += 4) wounds.Add(frame.pos[frame.beams[joint.beams[k]].a]);
+            }
+            if (airspeed < 40f && wounds.Count == 0) return;
             EnsureFragments();
             exposed.Clear();
             weight.Clear();
@@ -57,6 +61,8 @@ namespace PlaneCrash
                 float3 v = RingVelocity(r);
                 float3 across = v - along * math.dot(v, along);
                 float flat = math.length(across);
+                // air speed against the broad side of a part that it takes to start peeling it
+                float limit = flat > TornLimit && Torn(ring[0]) ? TornLimit : SoundLimit;
                 if (flat <= limit || !Airborne(here)) continue;
                 float excess = math.min(flat * flat / (limit * limit) - 1f, 5f);
                 foreach (int i in ring)
@@ -70,6 +76,7 @@ namespace PlaneCrash
                 float3 face = math.normalizesafe(math.cross((float3)(pos[n.w] - pos[n.x]), (float3)(pos[n.z] - pos[n.y])));
                 float3 v = (vel[n.x] + vel[n.y] + vel[n.z] + vel[n.w]) * 0.25f;
                 float flat = math.abs(math.dot(v, face));
+                float limit = flat > TornLimit && Torn(n.x) ? TornLimit : SoundLimit;
                 if (flat <= limit || !Airborne((float3)pos[n.x])) continue;
                 float excess = math.min(flat * flat / (limit * limit) - 1f, 5f);
                 for (int c = 0; c < 4; c++) total += Offer(n[c], excess * 0.25f);
@@ -117,11 +124,19 @@ namespace PlaneCrash
             }
         }
 
+        bool Torn(int node)
+        {
+            float3 at = frame.pos[node];
+            foreach (float3 wound in wounds)
+                if (math.distancesq(at, wound) < Reach * Reach) return true;
+            return false;
+        }
+
         static bool Airborne(float3 p) => p.y - GroundField.BaseHeight(p.x, p.z) > 4f;
 
         float Offer(int node, float much, int from = -1)
         {
-            if (fragmentOf[node] >= 0 || frame.part[node] == Part.Gear || frame.part[node] == Part.EngineL || frame.part[node] == Part.EngineR) return 0f;
+            if (fragmentOf[node] >= 0 || frame.reinforced[node] || frame.part[node] == Part.Gear || IsEngine(frame.part[node])) return 0f;
             exposed.Add(node);
             weight.Add(much);
             hole.Add(from);
@@ -138,14 +153,22 @@ namespace PlaneCrash
             int f = fragments.Count;
             for (int i = 0; i < pos.Length; i++)
             {
-                if (fragmentOf[i] >= 0 || component[i] != component[at] || frame.part[i] == Part.Gear) continue;
+                if (fragmentOf[i] >= 0 || frame.reinforced[i] || component[i] != component[at] || frame.part[i] == Part.Gear) continue;
                 if (Family(frame.part[i]) != family || math.distance(frame.pos[i], frame.pos[at]) > size) continue;
                 fragmentOf[i] = f;
                 fragment.nodes.Add(i);
             }
             if (fragment.nodes.Count == 0) return;
             fragments.Add(fragment);
+            int before = broken.Length;
             Release(f, false);          // a peel, not a burst: no ground-impact dust and shake
+            // marked 2: skin blown off is not a joint failing, or each loss would tear the next one open
+            for (int k = before; k < broken.Length; k++)
+            {
+                Beam lost = beams[broken[k]];
+                lost.broken = 2;
+                beams[broken[k]] = lost;
+            }
             fragment.state = 2;          // keeps its own momentum when it lands
             stripped++;
 
