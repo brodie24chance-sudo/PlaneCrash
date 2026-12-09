@@ -133,6 +133,7 @@ namespace PlaneCrash.EditorTools
             if (!EditorApplication.isPlaying) return "not playing";
             timing = false;
             game = Object.FindFirstObjectByType<Game>();
+            game.SkipLobby();
             folder = into;
             wanted = only;
             Directory.CreateDirectory(folder);
