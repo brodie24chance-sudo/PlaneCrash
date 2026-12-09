@@ -88,7 +88,7 @@ namespace PlaneCrash
             float3 centre = frame.pos[hit];
             var inside = new List<int>();
             for (int i = 0; i < pos.Length; i++)
-                if (fragmentOf[i] < 0 && frame.part[i] != Part.Gear && math.distance(frame.pos[i], centre) < reach) inside.Add(i);
+                if (fragmentOf[i] < 0 && !frame.reinforced[i] && frame.part[i] != Part.Gear && component[i] == component[hit] && math.distance(frame.pos[i], centre) < reach) inside.Add(i);
             if (inside.Count == 0) return;
 
             for (int i = inside.Count - 1; i > 0; i--)
@@ -102,7 +102,7 @@ namespace PlaneCrash
                 int family = Family(frame.part[i]);
                 float away = math.distance(frame.pos[i], centre) / reach;
                 float spacing = math.lerp(2.4f, 4.6f, away) * math.lerp(1.5f, 1f, power);
-                if (frame.part[i] == Part.EngineL || frame.part[i] == Part.EngineR) spacing = 2.6f;
+                if (IsEngine(frame.part[i])) spacing = 2.6f;
                 int best = -1;
                 float nearest = spacing;
                 foreach (var seed in seeds)

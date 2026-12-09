@@ -60,7 +60,7 @@ namespace PlaneCrash
         [ReadOnly] public NativeArray<float4x4> anims;
         [ReadOnly] public NativeArray<double3> pos;
         [ReadOnly] public NativeArray<quaternion> rotation;
-        [ReadOnly] public NativeArray<float> damage, burnt, aflame;
+        [ReadOnly] public NativeArray<float> damage, burnt, aflame, dirt;
         [ReadOnly] public NativeArray<int> component;
         [WriteOnly] public NativeArray<float3> vertex, normal;
         [WriteOnly] public NativeArray<Color32> colour;
@@ -82,7 +82,7 @@ namespace PlaneCrash
             float3 mainRest = restNode[main];
 
             float3 p = 0, nn = 0;
-            float hurt = 0, charred = 0, alight = 0, total = 0;
+            float hurt = 0, charred = 0, alight = 0, muddy = 0, total = 0;
             for (int k = 0; k < 4; k++)
             {
                 float wk = w[k];
@@ -100,12 +100,14 @@ namespace PlaneCrash
                 hurt += wk * damage[j];
                 charred += wk * burnt[j];
                 alight += wk * aflame[j];
+                muddy += wk * dirt[j];
                 total += wk;
             }
             p /= total;
             hurt /= total;
             charred /= total;
             alight /= total;
+            muddy /= total;
 
             float d = math.saturate(hurt * 0.8f - 0.04f);
             if (d > 0f)
@@ -117,7 +119,7 @@ namespace PlaneCrash
 
             vertex[i] = p;
             normal[i] = math.normalizesafe(nn, n);
-            colour[i] = new Color32((byte)(d * 255f), (byte)(math.saturate(charred) * 255f), (byte)(math.saturate(alight) * 255f), 255);
+            colour[i] = new Color32((byte)(d * 255f), (byte)(math.saturate(charred) * 255f), (byte)(math.saturate(alight) * 255f), (byte)(math.saturate(muddy) * 255f));
         }
     }
 

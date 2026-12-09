@@ -7,8 +7,16 @@ namespace PlaneCrash
 {
     public struct Controls
     {
-        public float aileron, elevator, rudder, flaps, thrustL, thrustR, brake, gearDrag, steer;
+        public float aileron, elevator, rudder, flaps, brake, gearDrag, steer, spoiler;
+        public float4 thrust;            // newtons from each engine
         public float3 forward;
+        // DC-10 only; all zero on other aircraft
+        public float4 slats;             // how far out: left inboard, left outboard, right inboard, right outboard
+        public float slatted;            // 1 = this wing has slats at all, so its stall depends on them
+        public float stallAt;            // a wing with its own stalling angle; 0 = the usual one
+        public float outerAileron;       // 0 locked in neutral, 1 free
+        public float rollSpoiler;        // flight spoilers helping the ailerons: below 0 left wing, above 0 right
+        public float transonic;          // 1 = drag climbs steeply close to the speed of sound
     }
 
     /// <summary>
@@ -16,7 +24,7 @@ namespace PlaneCrash
     /// Also does lift and drag, engine thrust and contact with the ground.
     /// </summary>
     [BurstCompile(FloatPrecision.Standard, FloatMode.Default)]
-    public struct StepJob : IJob
+    public partial struct StepJob : IJob
     {
         public float dt;
         public int substeps;
@@ -40,12 +48,27 @@ namespace PlaneCrash
         public NativeArray<float> slam;           // hardest speed each node met the ground at this step
         [ReadOnly] public NativeArray<int2> contacts;   // node and beam pairs that may touch
 
+        // holding the airframe rigid in clean flight (see Rigid.cs)
+        public float rigidity;
+        [ReadOnly] public NativeArray<float3> shapeRest;
+        [ReadOnly] public NativeArray<float> shapeWeight;
+        public NativeArray<quaternion> shapeTurn;
+        public NativeArray<float> shapeOut;
+        float hold;
+
+        // keeping the tail section in shape through a violent crash (see TailSection.cs)
+        public float tailHold;
+        [ReadOnly] public NativeArray<float3> tailRest;
+        [ReadOnly] public NativeArray<float> tailWeight;
+
         const float Gravity = 9.81f;
         const float Air = 1.1f;
 
         public void Execute()
         {
             float h = dt / substeps;
+            hold = rigidity;
+            shapeOut[0] = 0f;
             SampleGround();
             for (int s = 0; s < substeps; s++)
             {
@@ -59,7 +82,10 @@ namespace PlaneCrash
                 }
                 SolveBeams(h, (s & 1) == 0);
                 if ((s & 1) == 0) Pieces(h);
+                if (hold > 0f) HoldShape(hold);
+                else if (tailHold > 0f) Match(tailRest, tailWeight, tailHold, true, out _);
                 Contacts(h);
+                if (treePairs.Length > 0) Trees(h);
                 for (int i = 0; i < pos.Length; i++)
                 {
                     float3 v = (float3)(pos[i] - prev[i]) / h;
@@ -76,7 +102,7 @@ namespace PlaneCrash
             {
                 float3 p = (float3)pos[i];
                 float h = GroundField.BaseHeight(p.x, p.z);
-                float4 s = new float4(h, 0, 0, GroundField.IsRunway(p.x, p.z) ? 1 : 0);
+                float4 s = new float4(h, 0, 0, GroundField.IsPaved(p.x, p.z) ? 1 : 0);
                 if (p.y - h < 25f)
                 {
                     s.y = (GroundField.BaseHeight(p.x + 2f, p.z) - h) * 0.5f;
@@ -106,24 +132,50 @@ namespace PlaneCrash
                 if (speed < 4f) continue;
                 float3 dir = v / speed;
                 float3 forward = math.normalizesafe(chord);
+                float aileron = controls.aileron * p.gain.x;
+                if (p.locked > 0f) aileron *= controls.outerAileron;
                 float alpha = math.atan2(-math.dot(dir, normal), math.dot(dir, forward)) + p.incidence
-                              + controls.aileron * p.gain.x + controls.elevator * p.gain.y
+                              + aileron + controls.elevator * p.gain.y
                               + controls.rudder * p.gain.z;
                 float a = math.abs(alpha);
-                const float stall = 0.28f;
+                float stall = p.wing != 0f && controls.stallAt > 0f ? controls.stallAt : 0.28f, letGo = 2.4f, cling = 1.05f;
+                if (p.wing != 0f && controls.stallAt > 0f) letGo = 4f;
+                if (p.wing != 0f && controls.slatted > 0f)
+                {
+                    // flaps on their own lower the stalling angle, slats raise it a long way (NTSB AAR-79-17)
+                    int slat = (p.wing < 0f ? 0 : 2) + (math.abs(p.wing) > 1.5f ? 1 : 0);
+                    stall = 0.31f - 0.12f * math.saturate(controls.flaps * 3f) + 0.22f * controls.slats[slat];
+                    // flaps down with the slats gone from this stretch: it lets go early and all at once
+                    if (controls.flaps > 0.05f && controls.slats[slat] < 0.5f)
+                    {
+                        stall -= 0.03f;
+                        letGo = 8f;
+                        cling = 0.5f;
+                    }
+                }
+                float flapNow = p.flapJam > 0f ? p.flapJam - 1f : controls.flaps;
                 // flaps lift the whole curve; they must not count towards the stall angle
-                float camber = 4.7f * controls.flaps * p.gain.w * math.saturate(1f - (a - stall) * 2.4f);
+                float camber = 4.7f * flapNow * p.gain.w * math.saturate(1f - (a - stall) * 2.4f);
                 float cl = 4.7f * alpha;
                 float cd = 0.011f + 0.045f * (cl + camber) * (cl + camber);
                 if (a > stall)
                 {
-                    float flat = 1.05f * math.abs(math.sin(2f * a));
-                    cl = math.sign(alpha) * math.max(4.7f * stall * (1f - (a - stall) * 2.4f), flat);
+                    float flat = cling * math.abs(math.sin(2f * a));
+                    cl = math.sign(alpha) * math.max(4.7f * stall * (1f - (a - stall) * letGo), flat);
                     float s = math.sin(a);
                     cd = 0.1f + 1.2f * s * s;
                 }
                 cl += camber;
-                if (p.gain.w > 0) cd += 0.055f * controls.flaps;
+                if (p.gain.w > 0) cd += (p.wing != 0f ? 0.075f : 0.055f) * flapNow;
+                if (controls.transonic > 0f) cd += math.max(speed / 340f - 0.8f, 0f) * 0.25f;
+                if (p.spoil > 0f)
+                {
+                    float raised = p.spoil * controls.spoiler;
+                    if (p.wing != 0f) raised = p.spoil * math.max(controls.spoiler, math.saturate(controls.rollSpoiler * math.sign(p.wing)));
+                    if (p.spoilJam > 0f) raised = p.spoil * (p.spoilJam - 1f);
+                    cl *= 1f - 0.6f * raised;
+                    cd += 0.11f * raised;
+                }
                 float3 lift = math.normalizesafe(normal - dir * math.dot(normal, dir));
                 float3 force = (lift * cl - dir * cd) * (0.5f * Air * speed * speed * math.min(nl * 0.25f, p.area * 1.3f));
                 // pushed close to the box's twisting axis, so a loaded wing bends without winding itself up
@@ -147,8 +199,8 @@ namespace PlaneCrash
 
             for (int e = 0; e < engines.Length; e++)
             {
-                float thrust = e == 0 ? controls.thrustL : controls.thrustR;
-                if (thrust <= 0) continue;
+                float thrust = controls.thrust[e];
+                if (thrust == 0) continue;       // below zero is reverse thrust
                 EngineSpec spec = engines[e];
                 float3 axis = math.normalizesafe((float3)(pos[spec.front] - pos[spec.back]));
                 float3 each = axis * (thrust / spec.count);
@@ -175,7 +227,7 @@ namespace PlaneCrash
                 float gauge = math.max(beam.rest0, 0.8f);
                 float stretch = (len - beam.rest0) / gauge;
                 float mangled = math.saturate(damage[beam.a] + damage[beam.b] - 0.4f);
-                if (stretch > beam.snap || len < beam.rest0 * math.lerp(0.2f, 0.11f, mangled))
+                if (beam.tough == 0 && (stretch > beam.snap || len < beam.rest0 * math.lerp(0.2f, 0.11f, mangled)))
                 {
                     beam.broken = 1;
                     beams[index] = beam;
@@ -192,6 +244,8 @@ namespace PlaneCrash
                     float excess = (math.abs(strain) - beam.yield) * math.sign(strain);
                     float rest = beam.rest + excess * gauge * 0.3f;
                     rest = math.clamp(rest, beam.rest0 * math.lerp(0.4f, 0.24f, mangled), beam.rest0 + gauge * beam.snap * 0.65f);
+                    // the tail section dents but keeps its shape
+                    if (beam.tough != 0) rest = math.clamp(rest, beam.rest0 - gauge * 0.05f, beam.rest0 + gauge * 0.05f);
                     float bend = math.abs(rest - beam.rest) / gauge;
                     damage[beam.a] = math.min(damage[beam.a] + bend * 0.9f, 1.5f);
                     damage[beam.b] = math.min(damage[beam.b] + bend * 0.9f, 1.5f);
@@ -239,6 +293,12 @@ namespace PlaneCrash
                 float surface = baseHeight + ground.Delta(p.x, p.z);
                 float pen = (float)(surface + n.radius - exact.y);
                 if (pen <= 0) continue;
+                // the airframe itself has met the ground: from here on it is a soft body again
+                if (shapeWeight[i] > 0f)
+                {
+                    hold = 0f;
+                    shapeOut[0] = 1f;
+                }
 
                 float3 move = (float3)(exact - prev[i]);
                 // how violently this node met the ground: mostly speed into it, but very fast sliding rips things too
@@ -360,7 +420,7 @@ namespace PlaneCrash
                 damage[c] = math.min(damage[c] + hurt * 0.6f, 1.5f);
                 if (impacts.Length < impacts.Capacity && k % 5 == 0) impacts.AddNoResize(new float4((float3)p, -speed));
                 // a hard enough blow goes straight through what it hits
-                if (speed > 28f && (math.hash(new int2(index, 3)) & 1) == 0)
+                if (speed > 28f && beam.tough == 0 && (math.hash(new int2(index, 3)) & 1) == 0)
                 {
                     beam.broken = 1;
                     beams[index] = beam;

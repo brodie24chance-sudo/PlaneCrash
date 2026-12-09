@@ -12,9 +12,9 @@ namespace PlaneCrash
     /// Draws one aircraft: the skinned soft airframe, moving control surfaces and fans,
     /// the landing gear and its doors, and the wiring that spills out of breaks.
     /// </summary>
-    public class PlaneView : IDisposable
+    public partial class PlaneView : IDisposable
     {
-        enum Surface { None, AileronL, AileronR, ElevatorL, ElevatorR, Rudder, FlapL, FlapR, FlapOuterL, FlapOuterR, Slat, FanL, FanR, Count }
+        enum Surface { None, AileronL, AileronR, ElevatorL, ElevatorR, Rudder, FlapL, FlapR, FlapOuterL, FlapOuterR, Slat, SlatR, FanL, FanR, Count }
 
         class Chunk
         {
@@ -45,6 +45,7 @@ namespace PlaneCrash
         public readonly List<Flake> flakes = new List<Flake>();
         NativeArray<byte> fragile;
         NativeList<int> fresh;
+        int gougesSeen;
         readonly Aircraft aircraft;
         readonly List<Chunk> chunks = new List<Chunk>();
         readonly List<GearPiece> gearPieces = new List<GearPiece>();
@@ -66,19 +67,27 @@ namespace PlaneCrash
         // where each control surface or fan hinges, in model space
         readonly float3[] hinge = new float3[(int)Surface.Count], axis = new float3[(int)Surface.Count];
 
-        readonly float[] fanAngle = new float[2], fanSpeed = new float[2], wheelAngle = new float[6], wheelSpeed = new float[6];
+        readonly float[] fanAngle, fanSpeed, wheelAngle, wheelSpeed;
+        readonly PlaneMotion motion;           // how the parts move, if the model says; else the airliner's rules below
 
         public PlaneView(Aircraft aircraft)
         {
             this.aircraft = aircraft;
-            root = new GameObject("Airliner");
-            var model = PlaneModel.Load();
             var frame = aircraft.frame;
+            root = new GameObject(frame.title);
+            var model = PlaneModel.Load(frame.model);
+            motion = model.motion;
+            fanAngle = new float[frame.engines.Count];
+            fanSpeed = new float[frame.engines.Count];
+            int wheels = 0;
+            foreach (GearLeg leg in frame.gear) wheels += leg.wheels.Length;
+            wheelAngle = new float[wheels];
+            wheelSpeed = new float[wheels];
 
             restNode = new NativeArray<float3>(frame.pos.ToArray(), Allocator.Persistent);
             rotation = new NativeArray<quaternion>(frame.pos.Count, Allocator.Persistent);
             for (int i = 0; i < rotation.Length; i++) rotation[i] = quaternion.identity;
-            anims = new NativeArray<float4x4>((int)Surface.Count, Allocator.Persistent);
+            anims = new NativeArray<float4x4>(motion == null ? (int)Surface.Count : motion.slots.Length + 1, Allocator.Persistent);
             BuildNeighbours();
             BuildMaterials(model);
             BuildSkin(model);
@@ -133,7 +142,7 @@ namespace PlaneCrash
                 if (m.texture.Length > 0) material.SetTexture("_BaseMap", Resources.Load<Texture2D>("Plane/" + m.texture));
                 if (m.name == "fuselage_paint")
                 {
-                    material.SetTexture("_MaskMap", Resources.Load<Texture2D>("Plane/fuselage_metal_rough"));
+                    material.SetTexture("_MaskMap", Resources.Load<Texture2D>("Plane/" + m.texture.Replace("_color", "_metal_rough")));
                     material.SetFloat("_UseMask", 1f);
                 }
                 // structural skin shows primer from behind, interiors are painted both sides, the rest is dark inside
@@ -149,7 +158,7 @@ namespace PlaneCrash
 
         static Shrapnel.Kind KindOf(string material)
         {
-            if (material == "fuselage_paint") return Shrapnel.Kind.Paint;
+            if (material == "fuselage_paint" || material.Contains("white")) return Shrapnel.Kind.Paint;
             if (material == "fin_paint" || material == "navy") return Shrapnel.Kind.Navy;
             if (material.StartsWith("Interior")) return Shrapnel.Kind.Primer;
             if (material.Contains("grey")) return Shrapnel.Kind.Metal;
@@ -161,12 +170,16 @@ namespace PlaneCrash
         static bool Allowed(string name, Part p)
         {
             bool left = Has(name, "L");
-            if (name.StartsWith("Engine")) return p == (left ? Part.EngineL : Part.EngineR);
-            if (name.StartsWith("Pylon")) return p == (left ? Part.EngineL : Part.EngineR) || p == (left ? Part.WingL : Part.WingR);
-            if (name.StartsWith("Wing") || name.StartsWith("Slat") || name.StartsWith("Flap") || name.StartsWith("Aileron") || name.StartsWith("Nav"))
+            // the lettering on the tail engine's sides is named both _C and _L or _R, and counts as _C
+            Part engine = Airframe.EnginePartOf(name);
+            if (name.StartsWith("Engine")) return p == engine;
+            if (name == "Pylon_C") return p == Part.EngineC || p == Part.Fin || p == Part.Tail;      // the fairing over the tail engine
+            if (name.StartsWith("Pylon_Aft")) return p == engine || p <= Part.Tail;                  // the stubs on the rear fuselage
+            if (name.StartsWith("Pylon")) return p == engine || p == (left ? Part.WingL : Part.WingR);
+            if (name.StartsWith("Wing") || name.StartsWith("Slat") || name.StartsWith("Flap") || name.StartsWith("Aileron") || name.StartsWith("Spoiler") || name.StartsWith("Nav"))
                 return p == (left ? Part.WingL : Part.WingR);
             if (name.StartsWith("Stabilizer") || name.StartsWith("Elevator")) return p == (left ? Part.StabL : Part.StabR);
-            if (name == "Fin" || name == "Rudder") return p == Part.Fin;
+            if (name == "Fin" || name == "Fin_Bullet" || name.StartsWith("Rudder")) return p == Part.Fin;
             if (name == "Fin_Fillet") return p == Part.Fin || p <= Part.Tail;
             return p <= Part.Tail;
         }
@@ -179,7 +192,7 @@ namespace PlaneCrash
             if (name == "Rudder") return Surface.Rudder;
             if (name.StartsWith("Flap_Inner")) return left ? Surface.FlapL : Surface.FlapR;
             if (name.StartsWith("Flap_Outer")) return left ? Surface.FlapOuterL : Surface.FlapOuterR;
-            if (name.StartsWith("Slat")) return Surface.Slat;
+            if (name.StartsWith("Slat")) return left ? Surface.Slat : Surface.SlatR;
             if (name.StartsWith("Engine_Fan_Blade") || name.StartsWith("Engine_Spinner") || name.StartsWith("Engine_Spiral"))
                 return left ? Surface.FanL : Surface.FanR;
             return Surface.None;
@@ -218,11 +231,17 @@ namespace PlaneCrash
             var triangles = new List<int3>();
             var edges = new List<float3>();
             var meshOf = new List<int>();
+            var keys = new List<int>();
+            float2 wingBreaks = Parts.WingBreaks(aircraft.frame);
             var nearest = new List<(float d, int node)>();
 
             hinge[(int)Surface.FanL] = new float3(-5.75f, 1.66f, 4.8f);
             hinge[(int)Surface.FanR] = new float3(5.75f, 1.66f, 4.8f);
             axis[(int)Surface.FanL] = axis[(int)Surface.FanR] = new float3(0, 0, 1);
+
+            var slotOf = new Dictionary<string, int>();
+            if (motion != null)
+                for (int i = 0; i < motion.parts.Length; i++) slotOf[motion.parts[i]] = motion.partSlots[i];
 
             for (int m = 0; m < model.materials.Count; m++)
             {
@@ -235,9 +254,15 @@ namespace PlaneCrash
                     {
                         continue;
                     }
-                    Surface surface = SurfaceOf(part.name);
-                    if (surface != Surface.None && surface != Surface.Slat && surface != Surface.FanL && surface != Surface.FanR)
-                        FindHinge(surface, part, surface == Surface.Rudder);
+                    int moves;
+                    if (motion != null) moves = slotOf.TryGetValue(part.name, out int slot) ? slot + 1 : 0;
+                    else
+                    {
+                        Surface surface = SurfaceOf(part.name);
+                        if (surface != Surface.None && surface != Surface.Slat && surface != Surface.SlatR && surface != Surface.FanL && surface != Surface.FanR)
+                            FindHinge(surface, part, surface == Surface.Rudder);
+                        moves = (int)surface;
+                    }
 
                     var candidates = new List<int>();
                     for (int i = 0; i < frame.pos.Count; i++)
@@ -273,14 +298,16 @@ namespace PlaneCrash
                         chunkUv.Add(part.uv[v]);
                         bone.Add(ids);
                         weight.Add(w / math.csum(w));
-                        animated.Add((int)surface);
+                        animated.Add(moves);
                     }
+                    NoteBlade(part.name, triangles.Count, part.tris.Count / 3);
                     for (int t = 0; t < part.tris.Count; t += 3)
                     {
                         var tri = new int3(part.tris[t], part.tris[t + 1], part.tris[t + 2]) + offset;
                         triangles.Add(tri);
                         edges.Add(new float3(math.distance(rv[tri.x], rv[tri.y]), math.distance(rv[tri.y], rv[tri.z]), math.distance(rv[tri.z], rv[tri.x])));
                         meshOf.Add(chunks.Count);
+                        keys.Add(Parts.Of(part.name, frame.part[bone[tri.x].x], rv[tri.x].x, wingBreaks));
                     }
                 }
                 if (rv.Count == first) continue;
@@ -314,6 +341,7 @@ namespace PlaneCrash
             restEdge = new NativeArray<float3>(edges.ToArray(), Allocator.Persistent);
             triMesh = new NativeArray<int>(meshOf.ToArray(), Allocator.Persistent);
             hidden = new NativeArray<byte>(triangles.Count, Allocator.Persistent);
+            triKey = new NativeArray<int>(keys.ToArray(), Allocator.Persistent);
             dirty = new NativeArray<byte>(chunks.Count, Allocator.Persistent);
             for (int i = 0; i < dirty.Length; i++) dirty[i] = 1;
         }
@@ -346,13 +374,15 @@ namespace PlaneCrash
             }
 
             var piece = new GearPiece { transform = go.transform };
-            piece.leg = part.name.StartsWith("Gear_Nose") ? 0 : Has(part.name, "L") ? 1 : 2;
-            piece.lower = part.name.Contains("Piston") || part.name.Contains("Axle") || part.name.Contains("Link");
+            piece.leg = part.name.StartsWith("Gear_Nose") ? 0 : part.name.StartsWith("Gear_Center") ? 3 : Has(part.name, "L") ? 1 : 2;
+            piece.lower = part.name.Contains("Piston") || part.name.Contains("Axle") || part.name.Contains("Link") || part.name.Contains("Bogie");
             if (part.name.Contains("Wheel"))
             {
                 GearLeg leg = frame.gear[piece.leg];
                 float3 c = bounds.center;
-                int w = math.distance(frame.pos[leg.wheels[0]], c) < math.distance(frame.pos[leg.wheels[1]], c) ? 0 : 1;
+                int w = 0;
+                for (int i = 1; i < leg.wheels.Length; i++)
+                    if (math.distance(frame.pos[leg.wheels[i]], c) < math.distance(frame.pos[leg.wheels[w]], c)) w = i;
                 piece.wheel = w;
                 piece.rest = frame.pos[leg.wheels[w]];
             }
@@ -369,19 +399,23 @@ namespace PlaneCrash
             }.Schedule(rotation.Length, 32).Complete();
 
             Animate(dt);
+            foreach (var stuck in held) anims[stuck.Key] = stuck.Value;
             double3 origin = (float3)aircraft.centre;
             root.transform.position = aircraft.centre;
 
             if (aircraft.bursts.Count > 0 || aircraft.peels.Count > 0)
                 for (int i = 0; i < fragile.Length; i++) fragile[i] = (byte)(aircraft.shattered[i] ? 1 : 0);
             fresh.Clear();
+            ShedNow();
+            Ruptures();
+            for (; gougesSeen < aircraft.gouges.Count; gougesSeen++) Gouge(aircraft.gouges[gougesSeen]);
 
             var skin = new SkinJob
             {
                 origin = origin,
                 restVertex = restVertex, restNormal = restNormal, restNode = restNode,
                 bones = bones, weights = weights, anim = anim, anims = anims,
-                pos = aircraft.pos, rotation = rotation, damage = aircraft.damage, burnt = aircraft.burnt, aflame = aircraft.aflame, component = aircraft.component,
+                pos = aircraft.pos, rotation = rotation, damage = aircraft.damage, burnt = aircraft.burnt, aflame = aircraft.aflame, dirt = aircraft.dirt, component = aircraft.component,
                 vertex = vertex, normal = normal, colour = colour
             }.Schedule(vertex.Length, 512);
             new TearJob
@@ -419,6 +453,24 @@ namespace PlaneCrash
             wires.Update(dt);
         }
 
+        /// <summary>Takes a ragged bite out of the skin round a spot given in model space.</summary>
+        void Gouge(float4 bite)
+        {
+            for (int t = 0; t < tris.Length; t++)
+            {
+                if (hidden[t] != 0) continue;
+                int3 v = tris[t];
+                Part part = aircraft.frame.part[bones[v.x].x];
+                if (part != Part.WingL && part != Part.WingR) continue;
+                float3 middle = (restVertex[v.x] + restVertex[v.y] + restVertex[v.z]) / 3f;
+                float ragged = 0.55f + 0.7f * (math.hash(new int2(t, 3)) % 100u) / 100f;
+                if (math.distance(middle, bite.xyz) > bite.w * ragged) continue;
+                hidden[t] = 1;
+                dirty[triMesh[t]] = 1;
+                if (fresh.Length < fresh.Capacity) fresh.AddNoResize(t);
+            }
+        }
+
         /// <summary>A sample of the triangles that just went, so there is something to see flying off.</summary>
         void Scraps()
         {
@@ -437,7 +489,7 @@ namespace PlaneCrash
         {
             Controls c = aircraft.controls;
             float flaps = aircraft.flaps;
-            for (int e = 0; e < 2; e++)
+            for (int e = 0; e < fanAngle.Length; e++)
             {
                 float wanted = aircraft.engineRunning[e] ? 5f + aircraft.spool[e] * 32f : 0f;
                 fanSpeed[e] = math.lerp(fanSpeed[e], wanted, math.saturate(dt * 0.8f));
@@ -445,6 +497,11 @@ namespace PlaneCrash
             }
 
             anims[0] = float4x4.identity;
+            if (motion != null)
+            {
+                AnimateMotion();
+                return;
+            }
             Turn(Surface.AileronL, -c.aileron * math.radians(22f));
             Turn(Surface.AileronR, c.aileron * math.radians(22f));
             Turn(Surface.ElevatorL, c.elevator * math.radians(24f));
@@ -453,9 +510,48 @@ namespace PlaneCrash
             var extend = new float3(0, -0.18f, -0.6f) * flaps;
             foreach (var s in new[] { Surface.FlapL, Surface.FlapR, Surface.FlapOuterL, Surface.FlapOuterR })
                 Turn(s, -flaps * math.radians(30f), extend);
-            anims[(int)Surface.Slat] = float4x4.Translate(new float3(0, -0.12f, 0.28f) * flaps);
+            anims[(int)Surface.Slat] = anims[(int)Surface.SlatR] = float4x4.Translate(new float3(0, -0.12f, 0.28f) * flaps);
             Turn(Surface.FanL, fanAngle[0]);
             Turn(Surface.FanR, -fanAngle[1]);
+        }
+
+        static float3 Vec(float[] v) => new float3(v[0], v[1], v[2]);
+
+        void AnimateMotion()
+        {
+            var frame = aircraft.frame;
+            Controls c = aircraft.controls;
+            // the doors open to let the legs by and close again; the small ones behind the nose leg stay open while it is down
+            float shut = math.saturate((1f - aircraft.gearUp) / math.max(1f - frame.legTo, 0.01f));
+            float doors = math.saturate(aircraft.gearUp / math.max(frame.legFrom, 0.01f)) * shut;
+
+            for (int s = 0; s < motion.slots.Length; s++)
+            {
+                MotionSlot slot = motion.slots[s];
+                float3 h = Vec(slot.hinge), about = math.normalize(Vec(slot.axis));
+                float k = 0f;
+                string channel = slot.channel;
+                if (channel.StartsWith("fan_"))
+                {
+                    int e = Airframe.EngineOf(channel);
+                    quaternion spin = quaternion.AxisAngle(about, fanAngle[e]);
+                    anims[s + 1] = float4x4.TRS(h - math.mul(spin, h), spin, 1f);
+                    continue;
+                }
+                if (channel.StartsWith("door:")) k = doors;
+                else if (channel.StartsWith("legdoor:")) k = shut;
+                else if (channel == "flap") k = aircraft.flaps;
+                else if (channel == "slat") k = aircraft.slatOut[(h.x < 0f ? 0 : 2) + (math.abs(h.x) > 8.2f ? 1 : 0)];
+                else if (channel == "spoiler")
+                    // raised as speed brakes, and partly on the dropping wing to help the ailerons
+                    k = math.max(aircraft.spoilers, math.saturate(c.rollSpoiler * math.sign(h.x)) * 0.6f);
+                else if (channel.StartsWith("aileron")) k = math.abs(h.x) > 14f ? c.aileron * c.outerAileron : c.aileron;
+                else if (channel.StartsWith("elevator")) k = math.clamp(c.elevator, -1f, 1f);
+                else if (channel == "rudder") k = c.rudder;
+                k *= slot.drive;
+                quaternion q = quaternion.AxisAngle(about, math.radians(slot.angle) * k);
+                anims[s + 1] = float4x4.TRS(h - math.mul(q, h) + Vec(slot.slide) * k, q, 1f);
+            }
         }
 
         void Turn(Surface surface, float angle, float3 shift = default)
@@ -471,20 +567,21 @@ namespace PlaneCrash
         void Gear(float dt)
         {
             var frame = aircraft.frame;
-            float eased = math.smoothstep(0f, 1f, aircraft.gearUp);
-
+            int firstSlot = 0;
             for (int l = 0; l < frame.gear.Count; l++)
             {
                 GearLeg leg = frame.gear[l];
+                float eased = frame.LegUp(aircraft.LegPosition(l));
                 int hold = leg.anchorNodes[0];
                 foreach (int n in leg.anchorNodes)
                     if (math.distance(frame.pos[n], leg.hinge) < math.distance(frame.pos[hold], leg.hinge)) hold = n;
 
                 float3 w0 = (float3)aircraft.pos[leg.wheels[0]], w1 = (float3)aircraft.pos[leg.wheels[1]];
-                float3 mid = (w0 + w1) * 0.5f;
+                float3 mid = 0;
+                foreach (int node in leg.wheels) mid += (float3)aircraft.pos[node] / leg.wheels.Length;
                 quaternion turn = math.mul(rotation[hold], quaternion.AxisAngle(leg.axis, leg.upAngle * eased));
                 bool attached = aircraft.legAttached[l];
-                float3 anchor = attached ? Point(hold, leg.hinge) : mid - math.rotate(turn, leg.restWheelMid - leg.hinge);
+                float3 anchor = attached ? Point(hold, leg.hinge + leg.slide * eased) : mid - math.rotate(turn, leg.restWheelMid - leg.hinge);
 
                 // swing the strut to meet the wheels wherever the physics has put them
                 float3 predicted = anchor + math.rotate(turn, leg.restWheelMid - leg.hinge);
@@ -495,12 +592,12 @@ namespace PlaneCrash
                 float3 axle = math.rotate(strut, frame.pos[leg.wheels[1]] - frame.pos[leg.wheels[0]]);
                 quaternion tilt = Quaternion.FromToRotation(axle, w1 - w0);
 
-                for (int w = 0; w < 2; w++)
+                for (int w = 0; w < leg.wheels.Length; w++)
                 {
-                    int node = leg.wheels[w], slot = l * 2 + w;
-                    float3 p = w == 0 ? w0 : w1;
+                    int node = leg.wheels[w], slot = firstSlot + w;
+                    float3 p = (float3)aircraft.pos[node];
                     float radius = frame.info[node].radius;
-                    bool rolling = aircraft.gearUp < 0.05f && p.y - GroundField.BaseHeight(p.x, p.z) < radius + 0.15f;
+                    bool rolling = aircraft.LegPosition(l) < 0.05f && !aircraft.GearBuckled(l) && p.y - GroundField.BaseHeight(p.x, p.z) < radius + 0.15f;
                     wheelSpeed[slot] = rolling ? math.dot(aircraft.vel[node], aircraft.forward) / radius : wheelSpeed[slot] * math.exp(-dt * 0.4f);
                     wheelAngle[slot] += wheelSpeed[slot] * dt;
                 }
@@ -510,8 +607,8 @@ namespace PlaneCrash
                     if (piece.leg != l) continue;
                     if (piece.wheel >= 0)
                     {
-                        quaternion q = math.mul(math.mul(tilt, strut), quaternion.RotateX(wheelAngle[l * 2 + piece.wheel]));
-                        float3 at = piece.wheel == 0 ? w0 : w1;
+                        quaternion q = math.mul(math.mul(tilt, strut), quaternion.RotateX(wheelAngle[firstSlot + piece.wheel]));
+                        float3 at = (float3)aircraft.pos[leg.wheels[piece.wheel]];
                         piece.transform.SetPositionAndRotation(at - math.rotate(q, piece.rest), q);
                     }
                     else
@@ -521,6 +618,7 @@ namespace PlaneCrash
                         piece.transform.SetPositionAndRotation(at, strut);
                     }
                 }
+                firstSlot += leg.wheels.Length;
             }
 
             float closed = math.saturate((aircraft.gearUp - 0.78f) / 0.22f);
@@ -550,7 +648,7 @@ namespace PlaneCrash
                 restNode.Dispose(); restVertex.Dispose(); restNormal.Dispose(); vertex.Dispose(); normal.Dispose();
                 restEdge.Dispose(); colour.Dispose(); bones.Dispose(); weights.Dispose(); anim.Dispose();
                 start.Dispose(); other.Dispose(); via.Dispose(); triMesh.Dispose();
-                tris.Dispose(); hidden.Dispose(); dirty.Dispose(); rotation.Dispose(); anims.Dispose();
+                tris.Dispose(); hidden.Dispose(); triKey.Dispose(); dirty.Dispose(); rotation.Dispose(); anims.Dispose();
             }
         }
     }

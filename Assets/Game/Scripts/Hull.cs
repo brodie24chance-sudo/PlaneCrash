@@ -45,7 +45,7 @@ namespace PlaneCrash
                 float3 a = Middle(aircraft, frame.rings[r], out float3 va, out float ra);
                 float3 b = Middle(aircraft, frame.rings[r + 2], out float3 vb, out float rb);
                 if (math.distance(a, b) > math.abs(frame.ringZ[r] - frame.ringZ[r + 2]) * 1.5f) continue;
-                Add(a, b, va, vb, math.min((ra + rb) * 0.5f, 2f));
+                Add(a, b, va, vb, math.min((ra + rb) * 0.5f, frame.barrelHull));
             }
             // wings and tail, down the middle of each lifting panel
             for (int k = 0; k < aircraft.panels.Length; k++)
@@ -60,8 +60,8 @@ namespace PlaneCrash
             {
                 EngineSpec spec = frame.engines[e];
                 float3 a = (float3)pos[spec.front], b = (float3)pos[spec.back];
-                if (math.distance(a, b) > 6f) continue;
-                Add(a, b, vel[spec.front], vel[spec.back], 1.2f);
+                if (math.distance(a, b) > frame.engineHullLength) continue;
+                Add(a, b, vel[spec.front], vel[spec.back], frame.engineHull);
             }
         }
 
@@ -168,10 +168,14 @@ namespace PlaneCrash
                     if (into < 0f) relative -= n * (into * 1.15f);
                     v = surface + relative;
                     touched = true;
+                    touched = true;
                 }
                 if (!touched) return;
                 particle.position = x;
-                particle.velocity = v;
+                // what touches it is steered along the skin, but no puff is thrown forward at flying speed
+                float3 change = v - (float3)particle.velocity;
+                float much = math.length(change);
+                particle.velocity = (float3)particle.velocity + change * math.min(1f, 3.5f / math.max(much, 1e-3f));
                 particles[i] = particle;
             }
         }

@@ -24,7 +24,10 @@ namespace PlaneCrash
             public float radius, strength, age, life, seed;
         }
 
-        const int Most = 14;
+        const int Most = 22;
+
+        /// <summary>Fires wanting a volume last frame, and volumes actually drawn.</summary>
+        public int asked, shown;
 
         readonly Mesh cube;
         readonly Material material;
@@ -85,9 +88,14 @@ namespace PlaneCrash
         {
             material.SetFloat("_Clock", clock);
             showing.Clear();
-            for (int i = Mathf.Max(bursts.Count - Most + 3, 0); i < bursts.Count; i++) showing.Add(bursts[i]);
-            steady.Sort((a, b) => b.radius.CompareTo(a.radius));
+            // fireballs first, but never so many that the standing fires go without
+            for (int i = Mathf.Max(bursts.Count - Mathf.Max(Most - steady.Count, 11), 0); i < bursts.Count; i++) showing.Add(bursts[i]);
+            // by how big each looks from here, so the ones left to sprites are the ones hard to see
+            Vector3 eye = Camera.main != null ? Camera.main.transform.position : Vector3.zero;
+            steady.Sort((a, b) => (b.radius * b.radius * (a.at - eye).sqrMagnitude).CompareTo(a.radius * a.radius * (b.at - eye).sqrMagnitude));
             for (int i = 0; i < steady.Count && showing.Count < Most; i++) showing.Add(steady[i]);
+            asked = bursts.Count + steady.Count;
+            shown = showing.Count;
 
             for (int i = 0; i < showing.Count; i++)
             {

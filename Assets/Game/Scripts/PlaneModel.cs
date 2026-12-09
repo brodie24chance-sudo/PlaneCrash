@@ -52,16 +52,38 @@ namespace PlaneCrash
         public float roughness, metallic, emission;
     }
 
-    /// <summary>The airliner mesh exported from Blender, plus a cabin interior to see when it splits open.</summary>
+    /// <summary>One way something moves: turn about a hinge and slide, both by the same amount.</summary>
+    [Serializable]
+    public class MotionSlot
+    {
+        public string channel;                 // which control drives it
+        public float[] hinge, axis, slide;     // model space
+        public float angle, drive;             // degrees at full travel; which way the control runs it
+        public float[] checkRest, checkPosed;  // three points before and after full travel, as drawn in Blender
+    }
+
+    [Serializable]
+    public class PlaneMotion
+    {
+        public MotionSlot[] slots;
+        public string[] parts;
+        public int[] partSlots;
+    }
+
+    /// <summary>
+    /// A plane's mesh exported from Blender. The airliner gets its cabin built here, to see when it splits
+    /// open; the DC-10 comes with its own, and with a list of how its parts move.
+    /// </summary>
     public class PlaneModel
     {
         public readonly List<ModelMaterial> materials = new List<ModelMaterial>();
         public readonly List<ModelPart> parts = new List<ModelPart>();
+        public PlaneMotion motion;
 
-        public static PlaneModel Load()
+        public static PlaneModel Load(string name = "airliner")
         {
-            var asset = Resources.Load<TextAsset>("Plane/airliner");
-            if (asset == null) throw new FileNotFoundException("Resources/Plane/airliner.bytes is missing; run export_unity.py in Blender");
+            var asset = Resources.Load<TextAsset>("Plane/" + name);
+            if (asset == null) throw new FileNotFoundException("Resources/Plane/" + name + ".bytes is missing; run the export script in Blender");
             var model = new PlaneModel();
             using (var r = new BinaryReader(new MemoryStream(asset.bytes)))
             {
@@ -93,7 +115,9 @@ namespace PlaneCrash
                     model.parts.Add(part);
                 }
             }
-            model.Interior();
+            var motion = Resources.Load<TextAsset>("Plane/" + name + "_motion");
+            if (motion != null) model.motion = JsonUtility.FromJson<PlaneMotion>(motion.text);
+            if (name == "airliner") model.Interior();
             return model;
         }
 

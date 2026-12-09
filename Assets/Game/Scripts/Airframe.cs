@@ -6,7 +6,9 @@ namespace PlaneCrash
 {
     // Unity axes: +Z nose, +Y up, +X right wing. The aircraft's left side is -X.
 
-    public enum Part { Nose, Cabin1, Cabin2, Cabin3, Cabin4, Tail, WingL, WingR, StabL, StabR, Fin, EngineL, EngineR, Gear }
+    public enum Part { Nose, Cabin1, Cabin2, Cabin3, Cabin4, Tail, WingL, WingR, StabL, StabR, Fin, EngineL, EngineR, EngineC, EngineL2, EngineR2, Gear }
+
+    public enum PlaneType { Airliner, Dc10, Dc8, Comet, Dc9 }
 
     public enum BeamKind { Frame, Brace, Seam, Spar, Mount, Pylon, Strut, Axle }
 
@@ -16,6 +18,7 @@ namespace PlaneCrash
         public float rest, rest0, compliance, damping, yield, snap;
         public int broken;
         public int kind;
+        public int tough;      // 1 = nothing in a crash breaks it (the tail section)
     }
 
     public struct NodeInfo
@@ -32,6 +35,10 @@ namespace PlaneCrash
         public float area, incidence, sign, restSpan;
         public float lead;     // share of the force on each leading node (the trailing ones get the rest of a half)
         public float4 gain;    // radians of angle of attack per unit aileron, elevator, rudder; flaps add the same lift without nearing the stall
+        public float spoil;    // share of this panel's lift a raised spoiler takes away
+        public float wing;     // slatted wing panels only: -1/-2 left inboard/outboard, 1/2 right; 0 otherwise
+        public float locked;   // 1 = its aileron stays in neutral until the slats are out
+        public float flapJam, spoilJam;   // jammed at this position plus 1; 0 = follows the lever
     }
 
     public struct EngineSpec
@@ -49,6 +56,7 @@ namespace PlaneCrash
         public readonly List<int> beamWheel = new List<int>();       // which wheel node each beam holds
         public float3 hinge, axis;
         public float upAngle;                                        // radians about axis to retract
+        public float3 slide;                                         // how far the whole leg shifts as it goes up
         public float3 restWheelMid;
     }
 
@@ -61,8 +69,9 @@ namespace PlaneCrash
         public string name;
         public readonly List<int> beams = new List<int>();
         public int[] a0, a1, b0, b1;          // two directions, one either side, for the bend angle
-        public float restAngle, bendLimit, brokenLimit;
+        public float bendLimit, brokenLimit;
         public bool torn;
+        public bool armoured;                 // a crash cannot part it, only the failures menu
         public float rate = 14f;              // how fast it rips once started
         // ground impact that parts it: these nodes (scaled by reach) meeting the ground faster than limit, m/s
         public readonly List<int> feel = new List<int>();
@@ -118,12 +127,74 @@ namespace PlaneCrash
         }
     }
 
-    /// <summary>The airliner's node-and-beam skeleton, laid out from the same dimensions as the Blender model.</summary>
-    public class Airframe
+    /// <summary>A plane's node-and-beam skeleton, laid out from the same dimensions as its Blender model.</summary>
+    public partial class Airframe
     {
-        public const int Around = 12;
-        public const float Mass = 64000f;
-        const float CentreOfGravityZ = 0.6f;
+        // what differs from one plane to another; these are the airliner's, the others overwrite them
+        public PlaneType type;
+        public string title = "AIRLINER";
+        public string model = "airliner";                  // Resources/Plane/<model>.bytes
+        public int around = 12;                            // nodes round each fuselage ring
+        public float totalMass = 64000f;
+        public float maxThrust = 125000f, idleThrust = 6000f;
+        public float attitudeSpan = 7.2f;                  // rings this far fore and aft give the pitch and heading
+        public float centreHeight = 4f;                    // middle ring's centre above the ground line
+        public float legFrom = 0f, legTo = 1f;             // part of the gear cycle the legs move in; doors use the rest
+        public float cockpitForward = 18.6f, cockpitUp = 0.9f, cockpitMin = 16f, chaseDistance = 54f;
+        public float barrelHull = 2f, engineHull = 1.2f, engineHullLength = 6f;
+        public float flipScale = 1f;                       // size of the arc a departing engine takes over the wing
+        public string[] engineNames = { "ENGINE 1", "ENGINE 2" };       // on the gauges
+        public string[] engineTitles = { "Left engine", "Right engine" };  // in the failures menu
+        public int[] gaugeOrder = { 0, 1 };                // gauges left to right, as the engines sit
+        public int hydraulicEngine = -1;                   // losing this engine cuts every hydraulic line
+        public bool slats;                                 // hydraulically held leading edge slats
+        public bool twoAilerons;                           // an inner and an outer one on each wing
+        public float iasScale = 1f;                        // indicated over true, so the dial matches the real numbers
+        public string[] flapNames = { "0", "1", "2", "3" };
+        public float flapRate = 0.22f, spoolRate = 0.9f;
+        public float lapseFloor = 1f, lapseRise = 0f;      // how thrust falls away with speed (conventional only)
+        public float reverseThrust = 0.3f;                 // of full thrust; 0 where there are no reversers
+        public float startThrottle = 0.4f, takeoffTrim = 0.1f;
+        public float stallAt;                              // wing's stalling angle in radians; 0 = the usual one
+        public float intakeLimit;                          // angle of attack past which buried intakes starve; 0 = never
+        public float flowIdle = 0.35f, flowRange = 3.9f;   // fuel flow gauge, tonnes an hour
+        float centreOfGravityZ = 0.6f, balanceArm = 19f, stiffness = 1f, wheelMass = 520f;
+
+        public static bool IsEngine(Part p) => p >= Part.EngineL && p <= Part.EngineR2;
+
+        static bool Marked(string name, string mark) => name.EndsWith("_" + mark) || name.Contains("_" + mark + "_");
+
+        /// <summary>
+        /// Which engine a model part belongs to, from its name: _L or _R, plus _O for the outboard pair of
+        /// four, or _C for a tail engine. 0 left, 1 right, 2 tail or left outboard, 3 right outboard.
+        /// </summary>
+        public static int EngineOf(string name) =>
+            Marked(name, "C") ? 2 : (Marked(name, "L") ? 0 : 1) + (Marked(name, "O") ? 2 : 0);
+
+        public static Part EnginePartOf(string name)
+        {
+            if (Marked(name, "C")) return Part.EngineC;
+            bool left = Marked(name, "L");
+            if (Marked(name, "O")) return left ? Part.EngineL2 : Part.EngineR2;
+            return left ? Part.EngineL : Part.EngineR;
+        }
+
+        /// <summary>-1 for an engine on the left, 1 on the right, 0 in the tail.</summary>
+        public int EngineSide(int engine)
+        {
+            Part p = part[engines[engine].start];
+            return p == Part.EngineC ? 0 : p == Part.EngineL || p == Part.EngineL2 ? -1 : 1;
+        }
+
+        public static PlaneType Next(PlaneType type) => (PlaneType)(((int)type + 1) % Enum.GetValues(typeof(PlaneType)).Length);
+
+        public static string CallName(PlaneType type) => type == PlaneType.Dc10 ? "DC-10" : type == PlaneType.Dc8 ? "DC-8" : type == PlaneType.Comet ? "Comet" : type == PlaneType.Dc9 ? "DC-9" : "airliner";
+
+        /// <summary>The nose-up angle that holds roughly level flight where each one starts.</summary>
+        public static float StartPitch(PlaneType type) => type == PlaneType.Dc10 ? 2.6f : type == PlaneType.Dc8 ? 2.4f : type == PlaneType.Comet ? 1.5f : type == PlaneType.Dc9 ? 2.4f : 5.4f;
+
+        /// <summary>How far round its swing each gear leg is, from where the gear lever has got to.</summary>
+        public float LegUp(float gearUp) => math.smoothstep(legFrom, legTo, gearUp);
 
         public readonly List<float3> pos = new List<float3>();
         public readonly List<float> mass = new List<float>();
@@ -133,6 +204,7 @@ namespace PlaneCrash
         public readonly List<Panel> panels = new List<Panel>();
         public readonly List<EngineSpec> engines = new List<EngineSpec>();
         public readonly List<List<int>> engineMounts = new List<List<int>>();
+        public readonly List<Joint> engineJoints = new List<Joint>();
         public readonly List<GearLeg> gear = new List<GearLeg>();
         public readonly List<int[]> rings = new List<int[]>();        // fuselage rings, nose to tail
         public readonly List<float> ringZ = new List<float>();
@@ -140,6 +212,8 @@ namespace PlaneCrash
         public readonly List<int>[] rootBeams = { new List<int>(), new List<int>() };   // left, right wing
         public readonly List<int>[] rootNodes = { new List<int>(), new List<int>() };
         public int noseTip, tailTip;
+        public bool conventional;      // hydraulic controls and a trim, instead of fly-by-wire
+        public float[] looseDrag;      // drag area of each node once torn off the body; null if it never changes
         public readonly List<Joint> joints = new List<Joint>();
         List<int[]> leftStab, rightStab, finStations;
 
@@ -227,6 +301,8 @@ namespace PlaneCrash
                 case BeamKind.Strut: k = 1.8e6f; d = 6e4f; y = .13f; s = .36f; break;
                 default: k = 3e7f; d = 3e4f; y = .05f; s = .25f; break;
             }
+            k *= stiffness;
+            d *= stiffness;
             float len = math.distance(pos[a], pos[b]);
             beams.Add(new Beam { a = a, b = b, rest = len, rest0 = len, compliance = 1f / k, damping = d, yield = y, snap = s, kind = (int)kind });
             return beams.Count - 1;
@@ -249,16 +325,24 @@ namespace PlaneCrash
 
         bool IsFuselage(int i) => part[i] <= Part.Tail;
 
-        public static Airframe Build()
+        public static Airframe Build(PlaneType type = PlaneType.Airliner)
         {
-            var a = new Airframe();
-            a.Fuselage();
-            a.Wings();
-            a.Tailplanes();
-            a.Engines();
-            a.LandingGear();
-            a.Balance();
-            a.Joints();
+            var a = new Airframe { type = type };
+            if (type == PlaneType.Dc10) a.BuildDc10();
+            else if (type == PlaneType.Dc8) a.BuildDc8();
+            else if (type == PlaneType.Comet) a.BuildComet();
+            else if (type == PlaneType.Dc9) a.BuildDc9();
+            else
+            {
+                a.Fuselage();
+                a.Wings();
+                a.Tailplanes();
+                a.Engines();
+                a.LandingGear();
+                a.Balance();
+                a.Joints();
+            }
+            a.ReinforceTail();
             return a;
         }
 
@@ -269,28 +353,33 @@ namespace PlaneCrash
                 17.45f, 16.6f, 15.6f, 14.4f, 13.2f, 12f, 10.8f, 9.6f, 8.4f, 7.2f, 6f, 4.8f, 3.6f, 2.4f, 1.2f, 0f,
                 -1.2f, -2.4f, -3.6f, -4.8f, -6f, -7.2f, -8.4f, -9.6f, -10.8f, -12f, -13.2f, -14.4f, -15.6f, -16.8f, -18f
             };
-            float each = 29000f / (stations.Length * Around);
-            float drag = 2.4f / (stations.Length * Around);
+            float each = 29000f / (stations.Length * around);
+            float drag = 2.4f / (stations.Length * around);
             foreach (float z in stations)
             {
-                var ring = new int[Around];
+                var ring = new int[around];
                 Part section = SectionAt(z);
-                for (int k = 0; k < Around; k++)
-                    ring[k] = Node(Skin(z, 2 * math.PI * k / Around), each, section, 0.05f, drag);
+                for (int k = 0; k < around; k++)
+                    ring[k] = Node(Skin(z, 2 * math.PI * k / around), each, section, 0.05f, drag);
                 rings.Add(ring);
                 ringZ.Add(z);
             }
             noseTip = Node(new float3(0, 3.45f, 17.97f), 90f, Part.Nose);
             tailTip = Node(new float3(0, 5.35f, -18.55f), 90f, Part.Tail);
+            JoinBarrel();
+        }
 
+        /// <summary>The beams round and along the fuselage rings.</summary>
+        void JoinBarrel()
+        {
             for (int r = 0; r < rings.Count; r++)
             {
                 var ring = rings[r];
-                for (int k = 0; k < Around; k++)
+                for (int k = 0; k < around; k++)
                 {
-                    Join(ring[k], ring[(k + 1) % Around], BeamKind.Frame);
-                    Join(ring[k], ring[(k + 4) % Around], BeamKind.Brace);
-                    if (k < Around / 2) Join(ring[k], ring[k + Around / 2], BeamKind.Brace);
+                    Join(ring[k], ring[(k + 1) % around], BeamKind.Frame);
+                    Join(ring[k], ring[(k + around / 3) % around], BeamKind.Brace);
+                    if (k < around / 2) Join(ring[k], ring[k + around / 2], BeamKind.Brace);
                 }
             }
             for (int r = 0; r + 1 < rings.Count; r++)
@@ -299,20 +388,20 @@ namespace PlaneCrash
                 var far = rings[r + 1];
                 bool seam = false;      // where it parts is decided by the joints, so that tears can be ragged
                 var list = new List<int>();
-                for (int k = 0; k < Around; k++)
+                for (int k = 0; k < around; k++)
                 {
-                    int n = (k + 1) % Around;
+                    int n = (k + 1) % around;
                     list.Add(Join(near[k], far[k], seam ? BeamKind.Seam : BeamKind.Frame));
                     list.Add(Join(near[k], far[n], seam ? BeamKind.Seam : BeamKind.Brace));
                     list.Add(Join(near[n], far[k], seam ? BeamKind.Seam : BeamKind.Brace));
                 }
                 if (r + 2 < rings.Count)
-                    for (int k = 0; k < Around; k++)
+                    for (int k = 0; k < around; k++)
                         list.Add(Join(near[k], rings[r + 2][k], seam ? BeamKind.Seam : BeamKind.Frame));
                 seams.Add(list);
             }
             for (int r = 0; r < 2; r++)
-                for (int k = 0; k < Around; k++)
+                for (int k = 0; k < around; k++)
                 {
                     Join(noseTip, rings[r][k], BeamKind.Frame);
                     Join(tailTip, rings[rings.Count - 1 - r][k], BeamKind.Frame);
@@ -403,7 +492,7 @@ namespace PlaneCrash
 
         List<int[]> leftWing, rightWing;
 
-        void AddPanel(int li, int lo, int ti, int to, float incidence, float3 up, float4 gain)
+        void AddPanel(int li, int lo, int ti, int to, float incidence, float3 up, float4 gain, float spoil = 0f, float wing = 0f, float locked = 0f)
         {
             float3 chord = (pos[li] + pos[lo]) * .5f - (pos[ti] + pos[to]) * .5f;
             float3 span = (pos[lo] + pos[to]) * .5f - (pos[li] + pos[ti]) * .5f;
@@ -413,11 +502,11 @@ namespace PlaneCrash
             panels.Add(new Panel
             {
                 n = new int4(li, lo, ti, to), area = area, incidence = incidence,
-                sign = math.dot(n, up) >= 0 ? 1f : -1f, restSpan = math.length(span), gain = gain, lead = .3125f
+                sign = math.dot(n, up) >= 0 ? 1f : -1f, restSpan = math.length(span), gain = gain, lead = .3125f, spoil = spoil, wing = wing, locked = locked
             });
         }
 
-        void Surface(List<int[]> station, float incidence, float3 up, float4 gain)
+        void Surface(List<int[]> station, float incidence, float3 up, float4 gain, Predicate<int> into = null)
         {
             for (int i = 0; i < station.Count; i++)
             {
@@ -434,7 +523,7 @@ namespace PlaneCrash
             }
             for (int i = 0; i < 2; i++)
                 foreach (int w in station[i])
-                    foreach (int f in Nearest(pos[w], i == 0 ? 10 : 4, IsFuselage)) Join(w, f, BeamKind.Mount);
+                    foreach (int f in Nearest(pos[w], i == 0 ? 10 : 4, into ?? IsFuselage)) Join(w, f, BeamKind.Mount);
         }
 
         void Tailplanes()
@@ -568,16 +657,16 @@ namespace PlaneCrash
             }
         }
 
-        void Leg(string name, float3[] wheels, float radius, float3 hinge, float3 axis, float upAngle, float3[] anchorPoints)
+        void Leg(string name, float3[] wheels, float radius, float3 hinge, float3 axis, float upAngle, float3[] anchorPoints, float3 slide = default)
         {
-            var leg = new GearLeg { name = name, hinge = hinge, axis = axis, upAngle = upAngle, wheels = new int[wheels.Length] };
+            var leg = new GearLeg { name = name, hinge = hinge, axis = axis, upAngle = upAngle, slide = slide, wheels = new int[wheels.Length] };
             var anchors = new List<int>();
             foreach (var p in anchorPoints)
-                foreach (int n in Nearest(p, 1, i => part[i] != Part.Gear && part[i] != Part.EngineL && part[i] != Part.EngineR))
+                foreach (int n in Nearest(p, 1, i => part[i] != Part.Gear && !IsEngine(part[i])))
                     if (!anchors.Contains(n)) anchors.Add(n);
             for (int w = 0; w < wheels.Length; w++)
             {
-                leg.wheels[w] = Node(wheels[w], 520f, Part.Gear, radius, 0.5f, name == "Gear_Nose" ? 2 : 1, false);
+                leg.wheels[w] = Node(wheels[w], wheelMass, Part.Gear, radius, 0.5f, name == "Gear_Nose" ? 2 : 1, false);
                 leg.restWheelMid += wheels[w] / wheels.Length;
             }
             for (int w = 0; w < wheels.Length; w++)
@@ -590,7 +679,8 @@ namespace PlaneCrash
                     leg.anchorNodes.Add(n);
                     leg.beamWheel.Add(w);
                 }
-            Join(leg.wheels[0], leg.wheels[1], BeamKind.Axle);
+            for (int w = 0; w < wheels.Length; w++)
+                for (int v = w + 1; v < wheels.Length; v++) Join(leg.wheels[w], leg.wheels[v], BeamKind.Axle);
             gear.Add(leg);
         }
 
@@ -603,7 +693,7 @@ namespace PlaneCrash
 
             var aroundOf = new Dictionary<int, int>();
             foreach (var ring in rings)
-                for (int k = 0; k < Around; k++) aroundOf[ring[k]] = k;
+                for (int k = 0; k < around; k++) aroundOf[ring[k]] = k;
 
             // Places the fuselage can part, clear of the wing box. Each tear line zig-zags a station
             // either way round the barrel, so a break looks ripped rather than sawn.
@@ -618,7 +708,7 @@ namespace PlaneCrash
                     if (!ringOf.TryGetValue(beams[b].a, out int ra) || !ringOf.TryGetValue(beams[b].b, out int rb)) continue;
                     int ka = aroundOf.TryGetValue(beams[b].a, out int x) ? x : 0;
                     int kb = aroundOf.TryGetValue(beams[b].b, out int y) ? y : 0;
-                    if ((ra <= r + jag[(ka + c * 5) % Around]) != (rb <= r + jag[(kb + c * 5) % Around])) j.beams.Add(b);
+                    if ((ra <= r + jag[(ka + c * 5) % around]) != (rb <= r + jag[(kb + c * 5) % around])) j.beams.Add(b);
                 }
                 Add(j);
             }
@@ -662,6 +752,7 @@ namespace PlaneCrash
                 var j = new Joint { name = e == 0 ? "left engine" : "right engine", brokenLimit = .25f };
                 j.beams.AddRange(engineMounts[e]);
                 Add(j);
+                engineJoints.Add(j);
             }
             foreach (var leg in gear)
             {
@@ -765,10 +856,12 @@ namespace PlaneCrash
         }
 
         /// <summary>Everything holding stations <paramref name="from"/> and beyond to the rest of the aircraft.</summary>
-        void Cut(string name, List<int[]> station, int from, int[] a0, int[] a1, float bend, float broken)
+        void Cut(string name, List<int[]> station, int from, int[] a0, int[] a1, float bend, float broken, List<int[]> carried = null)
         {
             var outer = new HashSet<int>();
             for (int i = from; i < station.Count; i++) outer.UnionWith(station[i]);
+            if (carried != null)
+                foreach (var more in carried) outer.UnionWith(more);
             var j = new Joint { name = name, a0 = a0, a1 = a1, b0 = station[from], b1 = station[math.min(from + 2, station.Count - 1)], bendLimit = math.radians(bend), brokenLimit = broken };
             for (int b = 0; b < beams.Count; b++)
             {
@@ -779,30 +872,14 @@ namespace PlaneCrash
             Add(j);
         }
 
-        void Add(Joint j)
-        {
-            if (j.a0 != null) j.restAngle = Angle(j, i => pos[i]);
-            joints.Add(j);
-        }
-
-        public static float Angle(Joint j, Func<int, float3> at)
-        {
-            float3 Mid(int[] nodes)
-            {
-                float3 sum = 0;
-                foreach (int i in nodes) sum += at(i);
-                return sum / nodes.Length;
-            }
-            float3 a = math.normalizesafe(Mid(j.a1) - Mid(j.a0)), b = math.normalizesafe(Mid(j.b1) - Mid(j.b0));
-            return math.acos(math.clamp(math.dot(a, b), -1f, 1f));
-        }
+        void Add(Joint j) => joints.Add(j);
 
         /// <summary>Sets the total mass and puts the centre of gravity just ahead of the wing's lift.</summary>
         void Balance()
         {
             float total = 0;
             foreach (float m in mass) total += m;
-            for (int i = 0; i < mass.Count; i++) mass[i] *= Mass / total;
+            for (int i = 0; i < mass.Count; i++) mass[i] *= totalMass / total;
 
             float lo = -0.9f, hi = 0.9f;
             for (int it = 0; it < 40; it++)
@@ -810,15 +887,15 @@ namespace PlaneCrash
                 float k = (lo + hi) * .5f, sum = 0, moment = 0;
                 for (int i = 0; i < mass.Count; i++)
                 {
-                    float m = mass[i] * (IsFuselage(i) ? 1f + k * pos[i].z / 19f : 1f);
+                    float m = mass[i] * (IsFuselage(i) ? 1f + k * pos[i].z / balanceArm : 1f);
                     sum += m;
                     moment += m * pos[i].z;
                 }
-                if (moment / sum > CentreOfGravityZ) hi = k;
+                if (moment / sum > centreOfGravityZ) hi = k;
                 else lo = k;
             }
             for (int i = 0; i < mass.Count; i++)
-                if (IsFuselage(i)) mass[i] *= 1f + lo * pos[i].z / 19f;
+                if (IsFuselage(i)) mass[i] *= 1f + lo * pos[i].z / balanceArm;
         }
     }
 }

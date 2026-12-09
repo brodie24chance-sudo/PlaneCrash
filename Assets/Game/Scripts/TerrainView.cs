@@ -27,7 +27,10 @@ namespace PlaneCrash
             var height = new NativeArray<float>(wide * wide, Allocator.Temp);
             for (int z = 0; z < wide; z++)
                 for (int x = 0; x < wide; x++)
-                    height[z * wide + x] = ground.Height(corner.x + (x - 1) * step, corner.y + (z - 1) * step);
+                {
+                    float2 at = corner + new float2(x - 1, z - 1) * step;
+                    height[z * wide + x] = ground.Height(at.x, at.y) + (step < 0.6f ? Clods(at, ground.Delta(at.x, at.y)) : 0f);
+                }
 
             for (int z = 0; z < side; z++)
                 for (int x = 0; x < side; x++)
@@ -59,10 +62,26 @@ namespace PlaneCrash
             height.Dispose();
         }
 
-        /// <summary>Woods follow the same noise the trees are planted by; fields fill the flat low ground between.</summary>
-        static float2 Use(float2 p, float height, float up, float dug)
+        /// <summary>
+        /// Turned earth stands up in clods. This is only drawn: the physics keeps the smoother ground,
+        /// where lumps this size would act as kerbs to anything sliding over them.
+        /// </summary>
+        static float Clods(float2 p, float dug)
         {
-            float churned = math.saturate(math.abs(dug) * 6f);
+            float churned = Churned(dug);
+            if (churned <= 0f || GroundField.IsPaved(p.x, p.y)) return 0f;
+            float lumps = noise.snoise(p / 1.1f + 8.3f) * 0.11f + noise.snoise(p / 0.55f + 27f) * 0.08f;
+            if (dug > 0f) lumps += math.max(noise.snoise(p / 0.8f + 41f), 0f) * 0.28f;
+            return lumps * churned;
+        }
+
+        /// <summary>How torn up the ground reads: spoil heaped even a little shows as much as a deeper hole.</summary>
+        static float Churned(float dug) => math.saturate(dug > 0f ? dug * 40f : -dug * 11f);
+
+        /// <summary>Woods follow the same noise the trees are planted by; fields fill the flat low ground between.</summary>
+        internal static float2 Use(float2 p, float height, float up, float dug)
+        {
+            float churned = Churned(dug);
             bool airfield = math.abs(p.x) < 250f && math.abs(p.y) < 1900f;
             if (airfield) return 0f;
             float trees = noise.snoise(p / 340f + 2.7f) + noise.snoise(p / 90f) * 0.35f;
@@ -72,16 +91,16 @@ namespace PlaneCrash
             return new float2(wood, farm) * (1f - churned);
         }
 
-        static Color32 Paint(float2 p, float height, float up, float dug)
+        internal static Color32 Paint(float2 p, float height, float up, float dug)
         {
             float broad = noise.snoise(p / 620f + 5.2f), fine = noise.snoise(p / 47f + 1.7f);
             float3 grass = math.lerp(new float3(0.20f, 0.30f, 0.10f), new float3(0.38f, 0.42f, 0.17f), math.saturate(broad * 0.9f + 0.5f));
             grass = math.lerp(grass, new float3(0.47f, 0.42f, 0.22f), math.saturate(noise.snoise(p / 210f + 9.4f) * 1.6f - 0.7f));
             grass *= 1f + fine * 0.09f;
 
-            // mown stripes on the airfield
+            // the airfield is kept mown and even
             if (math.abs(p.x) < 150f && math.abs(p.y) < 1700f)
-                grass = new float3(0.27f, 0.37f, 0.13f) * (math.frac(p.x / 24f) < 0.5f ? 1.06f : 0.94f) * (1f + fine * 0.05f);
+                grass = new float3(0.28f, 0.37f, 0.14f) * (1f + fine * 0.07f);
 
             float3 c = grass;
             float rock = math.max(math.saturate((0.83f - up) * 7f), math.saturate((height - 330f) / 160f + broad * 0.4f));
@@ -90,11 +109,11 @@ namespace PlaneCrash
             c = math.lerp(c, new float3(0.90f, 0.92f, 0.96f), snow);
 
             // churned earth wherever something has dug in or heaped it up
-            float churned = math.saturate(math.abs(dug) * 6f);
+            float churned = Churned(dug);
             if (churned > 0f)
             {
                 float lumps = noise.snoise(p / 1.9f);
-                float3 soil = math.lerp(new float3(0.30f, 0.21f, 0.13f), new float3(0.17f, 0.12f, 0.08f), math.saturate(-dug * 0.7f + lumps * 0.4f));
+                float3 soil = math.lerp(new float3(0.33f, 0.24f, 0.15f), new float3(0.14f, 0.095f, 0.062f), math.saturate(-dug * 2.1f + lumps * 0.55f));
                 c = math.lerp(c, soil * (1f + lumps * 0.12f), churned);
             }
             c = math.saturate(c);

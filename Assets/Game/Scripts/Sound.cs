@@ -130,8 +130,14 @@ namespace PlaneCrash
             }
 
             float near = Mathf.Clamp01(60f / Mathf.Max(distance, 30f));
-            float spool = (aircraft.spool[0] * (aircraft.engineRunning[0] ? 1 : 0) + aircraft.spool[1] * (aircraft.engineRunning[1] ? 1 : 0)) * 0.5f;
-            bool running = aircraft.engineRunning[0] || aircraft.engineRunning[1];
+            float spool = 0f;
+            bool running = false;
+            for (int e = 0; e < aircraft.engineRunning.Length; e++)
+            {
+                if (!aircraft.engineRunning[e]) continue;
+                running = true;
+                spool += aircraft.spool[e] / aircraft.engineRunning.Length;
+            }
             float pitch = Mathf.Lerp(0.35f, 1f, Mathf.Clamp01(timeScale));
 
             engines.volume = running && timeScale > 0 ? (0.22f + spool * 0.4f) * near : 0f;

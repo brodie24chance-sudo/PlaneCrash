@@ -1,3 +1,5 @@
+using Unity.Collections;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace PlaneCrash
@@ -10,6 +12,26 @@ namespace PlaneCrash
         int count, next;
 
         public Scorch() => Upload();
+
+        /// <summary>The burnt spots (x, z, radius) for a job to read; the caller disposes of it.</summary>
+        public NativeArray<float4> Burnt(Allocator allocator)
+        {
+            var burnt = new NativeArray<float4>(count, allocator);
+            for (int i = 0; i < count; i++) burnt[i] = spots[i];
+            return burnt;
+        }
+
+        /// <summary>A number that changes when the burning over a square of ground does.</summary>
+        public int Stamp(float x, float z, float size)
+        {
+            int stamp = 0;
+            for (int i = 0; i < count; i++)
+            {
+                float dx = Mathf.Max(x - spots[i].x, 0f, spots[i].x - x - size), dz = Mathf.Max(z - spots[i].y, 0f, spots[i].y - z - size);
+                if (dx * dx + dz * dz < spots[i].z * spots[i].z) stamp = stamp * 31 + (int)(spots[i].z * 2f) + 1;
+            }
+            return stamp;
+        }
 
         public void Add(Vector3 at, float radius)
         {

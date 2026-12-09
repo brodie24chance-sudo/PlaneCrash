@@ -16,6 +16,7 @@ namespace PlaneCrash
         public int pieceCount = 1;
 
         NativeArray<float3> restPos;
+        NativeArray<byte> bulk;              // 1 cabin, 2 engine, 3 engine on its way past the wing
         NativeArray<int> stamp;
         NativeParallelMultiHashMap<int, int> grid;
         NativeList<int2> contacts;
@@ -30,6 +31,9 @@ namespace PlaneCrash
             grid = new NativeParallelMultiHashMap<int, int>(160000, Allocator.Persistent);
             contacts = new NativeList<int2>(12000, Allocator.Persistent);
             parent = new int[n];
+            bulk = new NativeArray<byte>(n, Allocator.Persistent);
+            for (int i = 0; i < n; i++)
+                bulk[i] = (byte)(frame.part[i] <= Part.Tail ? 1 : IsEngine(frame.part[i]) ? 2 : 0);
             Split();
         }
 
@@ -56,6 +60,17 @@ namespace PlaneCrash
                 if (component[i] == i && frame.part[i] != Part.Gear) pieces++;
             }
             pieceCount = pieces;
+
+            if (frame.looseDrag == null) return;
+            // pieces that have come away tumble, so they drag like the bluff lumps they are
+            int body = component[frame.rings[ringMid][0]];
+            for (int i = 0; i < component.Length; i++)
+            {
+                if (component[i] == body || frame.info[i].wheel != 0) continue;
+                NodeInfo node = info[i];
+                node.drag = frame.looseDrag[i];
+                info[i] = node;
+            }
         }
 
         /// <summary>Lists which nodes could touch which beams during the coming step.</summary>
@@ -67,7 +82,7 @@ namespace PlaneCrash
             new FindContactsJob
             {
                 pos = pos, vel = vel, rest = restPos, beams = beams, info = info, component = component,
-                drift = velocity, dt = dt, grid = grid, stamp = stamp, contacts = contacts
+                drift = velocity, dt = dt, grid = grid, stamp = stamp, contacts = contacts, bulk = bulk
             }.Run();
         }
 
@@ -79,6 +94,7 @@ namespace PlaneCrash
             stamp.Dispose();
             grid.Dispose();
             contacts.Dispose();
+            bulk.Dispose();
         }
     }
 
@@ -93,6 +109,7 @@ namespace PlaneCrash
         [ReadOnly] public NativeArray<Beam> beams;
         [ReadOnly] public NativeArray<NodeInfo> info;
         [ReadOnly] public NativeArray<int> component;
+        [ReadOnly] public NativeArray<byte> bulk;
         public float3 drift;
         public float dt;
         public NativeParallelMultiHashMap<int, int> grid;
@@ -152,6 +169,11 @@ namespace PlaneCrash
                                 stamp[b] = i + 1;
                                 Beam beam = beams[b];
                                 if (beam.a == i || beam.b == i) continue;
+                                int mine = bulk[i], theirs = bulk[beam.a];
+                                if (mine == 3 || theirs == 3) continue;
+                                // an engine and the cabin meeting at speed: Ram() cuts the way through instead
+                                if (mine + theirs == 3 && mine > 0 && theirs > 0
+                                    && math.lengthsq(vel[i] - (vel[beam.a] + vel[beam.b]) * 0.5f) > Aircraft.RamSpeed * Aircraft.RamSpeed) continue;
                                 // neighbours as built never push each other, or every tear would blow itself apart
                                 bool joined = component[i] == component[beam.a];
                                 if (Distance(rest[i], rest[beam.a], rest[beam.b]) < (joined ? 3.4f : 1.1f)) continue;
