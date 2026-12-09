@@ -24,7 +24,7 @@ namespace PlaneCrash
                 float hard = Mathf.Clamp01(hit.speed / 60f);
                 if (hit.felled)
                 {
-                    booms.Add(new Boom { at = at, size = 0.05f + hard * 0.08f });
+                    booms.Add(new Boom { at = at, size = 0.05f + hard * 0.08f, sound = "" });     // the tree makes its own noise
                     jolt = Mathf.Max(jolt, 8f + hard * 30f);
                     for (int i = 0; i < 16; i++)
                         shrapnel.Add(at + Random.insideUnitSphere * 0.5f, v * Random.Range(0.1f, 0.6f) + Random.insideUnitSphere * 9f + Vector3.up * 4f,

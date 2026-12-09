@@ -27,12 +27,16 @@ namespace PlaneCrash
         /// <summary>Where the structure, not a wheel, is in the soil this step: x, ground height, z.</summary>
         readonly List<float3> ploughing = new List<float3>();
 
+        /// <summary>How much of the structure is dragging along paving and through soil, for the sound of it.</summary>
+        public float grindHard, grindSoft;
+
         void Scar(float dt)
         {
             scrapes.Clear();
             cracks.Clear();
             furrows.Clear();
             ploughing.Clear();
+            grindHard = grindSoft = 0f;
             for (int i = 0; i < pos.Length; i++)
             {
                 float into = slam[i];
@@ -50,7 +54,11 @@ namespace PlaneCrash
 
                 if (under.w > 0.5f)
                 {
-                    if (!wheel && slide > 3f) scrapes.Add(new float4(from, p.xz));
+                    if (!wheel && slide > 3f)
+                    {
+                        scrapes.Add(new float4(from, p.xz));
+                        grindHard += math.saturate((slide - 3f) / 27f);
+                    }
                     if (into > (wheel ? 9f : 12f)) cracks.Add(new float3(p.xz, math.saturate((into - 9f) / 40f)));
                     // only some points gouge, so it is left with holes and not one flat dug-up patch
                     if (!wheel && into > 17f && math.frac(i * 0.618034f) < 0.4f)
@@ -58,7 +66,11 @@ namespace PlaneCrash
                     continue;
                 }
 
-                if (!wheel) ploughing.Add(new float3(p.x, under.x, p.z));
+                if (!wheel)
+                {
+                    ploughing.Add(new float3(p.x, under.x, p.z));
+                    grindSoft += math.saturate((slide - 3f) / 27f);
+                }
                 if (wheel)
                 {
                     if (slide > 3f) ground.Press(p.x, p.z, -0.13f, 0.5f);

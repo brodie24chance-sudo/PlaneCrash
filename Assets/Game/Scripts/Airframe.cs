@@ -6,9 +6,9 @@ namespace PlaneCrash
 {
     // Unity axes: +Z nose, +Y up, +X right wing. The aircraft's left side is -X.
 
-    public enum Part { Nose, Cabin1, Cabin2, Cabin3, Cabin4, Tail, WingL, WingR, StabL, StabR, Fin, EngineL, EngineR, EngineC, EngineL2, EngineR2, Gear }
+    public enum Part { Nose, Cabin1, Cabin2, Cabin3, Cabin4, Tail, WingL, WingR, StabL, StabR, Fin, EngineL, EngineR, EngineC, EngineL2, EngineR2, Gear, Rotor }
 
-    public enum PlaneType { Airliner, Dc10, Dc8, Comet, Dc9 }
+    public enum PlaneType { Airliner, Dc10, Dc8, Comet, Dc9, Helicopter }
 
     public enum BeamKind { Frame, Brace, Seam, Spar, Mount, Pylon, Strut, Axle }
 
@@ -188,10 +188,10 @@ namespace PlaneCrash
 
         public static PlaneType Next(PlaneType type) => (PlaneType)(((int)type + 1) % Enum.GetValues(typeof(PlaneType)).Length);
 
-        public static string CallName(PlaneType type) => type == PlaneType.Dc10 ? "DC-10" : type == PlaneType.Dc8 ? "DC-8" : type == PlaneType.Comet ? "Comet" : type == PlaneType.Dc9 ? "DC-9" : "airliner";
+        public static string CallName(PlaneType type) => type == PlaneType.Helicopter ? "helicopter" : type == PlaneType.Dc10 ? "DC-10" : type == PlaneType.Dc8 ? "DC-8" : type == PlaneType.Comet ? "Comet" : type == PlaneType.Dc9 ? "DC-9" : "airliner";
 
         /// <summary>The nose-up angle that holds roughly level flight where each one starts.</summary>
-        public static float StartPitch(PlaneType type) => type == PlaneType.Dc10 ? 2.6f : type == PlaneType.Dc8 ? 2.4f : type == PlaneType.Comet ? 1.5f : type == PlaneType.Dc9 ? 2.4f : 5.4f;
+        public static float StartPitch(PlaneType type) => type == PlaneType.Helicopter ? 0f : type == PlaneType.Dc10 ? 2.6f : type == PlaneType.Dc8 ? 2.4f : type == PlaneType.Comet ? 1.5f : type == PlaneType.Dc9 ? 2.4f : 5.4f;
 
         /// <summary>How far round its swing each gear leg is, from where the gear lever has got to.</summary>
         public float LegUp(float gearUp) => math.smoothstep(legFrom, legTo, gearUp);
@@ -328,6 +328,11 @@ namespace PlaneCrash
         public static Airframe Build(PlaneType type = PlaneType.Airliner)
         {
             var a = new Airframe { type = type };
+            if (type == PlaneType.Helicopter)
+            {
+                a.BuildHelicopter();
+                return a;
+            }
             if (type == PlaneType.Dc10) a.BuildDc10();
             else if (type == PlaneType.Dc8) a.BuildDc8();
             else if (type == PlaneType.Comet) a.BuildComet();

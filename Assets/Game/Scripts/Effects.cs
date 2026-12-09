@@ -25,6 +25,7 @@ namespace PlaneCrash
         {
             public Vector3 at;
             public float size;
+            public string sound;      // null: an explosion to match the size
         }
 
         class Fire
@@ -99,14 +100,25 @@ namespace PlaneCrash
         int explosions;
         float lickClock, popClock = 2f, popUntil, creepClock = 1f, geyserWait, embersHeat;
 
-        /// <summary>Explosions that went off in the last update, for sound and the camera.</summary>
+        /// <summary>Bangs not yet heard, for sound and the camera. Whoever reads them empties the list.</summary>
         public readonly List<Boom> booms = new List<Boom>();
         /// <summary>How hard the last frame's worst hit was, for camera shake and sound.</summary>
         public float jolt;
 
+        // Everything below is sized for an airliner full of fuel. A helicopter holds a few drums of it, so
+        // its blasts and fires are shrunk: all four are exactly 1 for the planes.
+        readonly float bulk;      // how far across a blast is, and how hard it hits the structure
+        readonly float flames;    // how big a standing fire is
+        readonly float few;       // numbers of bits, and how high and long things hang
+        readonly float lift;      // the same for what comes off a standing fire
+
         public Effects(Aircraft aircraft, GroundField ground, Scorch scorch)
         {
             this.aircraft = aircraft;
+            bulk = aircraft.frame.helicopter ? 0.24f : 1f;
+            flames = aircraft.frame.helicopter ? 0.27f : 1f;
+            few = Mathf.Sqrt(bulk);
+            lift = Mathf.Sqrt(flames);
             this.ground = ground;
             this.scorch = scorch;
             jointSeen = new bool[aircraft.frame.joints.Count];
@@ -352,6 +364,7 @@ namespace PlaneCrash
         {
             if (fires.Count >= MaxFires) fires.RemoveAll(f => f.time <= 0f);
             if (fires.Count >= MaxFires) return;
+            size *= flames;
             var fire = new Fire { node = node, at = at, size = size, time = seconds, tall = tall, age = -delay, seed = Random.value * 9f };
             if (node >= 0)
             {
@@ -410,7 +423,7 @@ namespace PlaneCrash
                 Vector3 d = Random.insideUnitSphere;
                 d.y = -Mathf.Abs(d.y);
                 Emit(vapour, at + Vector3.down * 0.6f + d * 0.6f, v * Random.Range(0.2f, 0.7f) + d * Random.Range(2f, 8f),
-                    Random.Range(1f, 2.2f), Random.Range(0.6f, 1.5f), White(0.45f));
+                    Random.Range(1f, 2.2f) * few, Random.Range(0.6f, 1.5f), White(0.45f));
             }
         }
 
@@ -418,6 +431,7 @@ namespace PlaneCrash
         {
             if (explosions >= MaxExplosions) return;
             explosions++;
+            size *= bulk;
             float floor = ground.Height(at.x, at.z);
             aircraft.QueueBlast(at, size, pierce);
             at.y = Mathf.Max(at.y, floor + 1.5f);
@@ -438,51 +452,52 @@ namespace PlaneCrash
                     size * Random.Range(4f, 6.5f) + 0.8f, Random.Range(1.2f, 2.4f));
             }
             // sprite tongues thrown out past it
-            for (int i = 0; i < 60; i++)
+            for (int i = 0; i < Mathf.RoundToInt(60f * few); i++)
             {
                 Vector3 d = Random.onUnitSphere;
                 if (low) d.y = Mathf.Abs(d.y) * 0.8f;
                 bool rising = i % 3 == 0;
                 Vector3 v = d * (size * Random.Range(9f, rising ? 14f : 34f)) + drift * Random.Range(0.1f, 0.45f)
-                            + Vector3.up * (rising ? Random.Range(7f, 17f) : Random.Range(1f, 6f));
+                            + Vector3.up * ((rising ? Random.Range(7f, 17f) : Random.Range(1f, 6f)) * few);
                 Emit(jets, at + d * (size * Random.Range(1f, 4f)), v, size * (rising ? Random.Range(1.4f, 2.8f) : Random.Range(1f, 2.2f)),
                     Random.Range(0.4f, rising ? 1.4f : 1.1f), Blaze());
             }
-            int clouds = low ? 70 : 26;
+            int clouds = Mathf.RoundToInt((low ? 70 : 26) * few);
             for (int i = 0; i < clouds; i++)
             {
                 Vector3 d = Random.onUnitSphere;
                 d.y = Mathf.Abs(d.y);
-                Emit(smoke, at + d * (size * 3.5f), d * (size * Random.Range(1f, 6f)) + drift * 0.12f + Vector3.up * Random.Range(3f, 10f),
-                    size * Random.Range(5.5f, 11f), Random.Range(8f, 17f), Soot(0.95f));
+                Emit(smoke, at + d * (size * 3.5f), d * (size * Random.Range(1f, 6f)) + drift * 0.12f + Vector3.up * (Random.Range(3f, 10f) * few),
+                    size * Random.Range(5.5f, 11f), Random.Range(8f, 17f) * few, Soot(0.95f));
             }
             if (low)
             {
                 // blast wave kicking dust off the ground
-                for (int i = 0; i < 56; i++)
+                int ring = Mathf.RoundToInt(56f * few);
+                for (int i = 0; i < ring; i++)
                 {
-                    float round = i / 56f * Mathf.PI * 2f + Random.Range(-0.1f, 0.1f);
+                    float round = i / (float)ring * Mathf.PI * 2f + Random.Range(-0.1f, 0.1f);
                     var way = new Vector3(Mathf.Cos(round), 0f, Mathf.Sin(round));
-                    Emit(dust, new Vector3(at.x, floor + 1.2f, at.z) + way * (3f * size), way * (size * Random.Range(22f, 48f)) + Vector3.up * Random.Range(0.5f, 5f),
+                    Emit(dust, new Vector3(at.x, floor + 1.2f, at.z) + way * (3f * size), way * (size * Random.Range(22f, 48f)) + Vector3.up * (Random.Range(0.5f, 5f) * few),
                         size * Random.Range(2.8f, 6f), Random.Range(1.8f, 3.8f), Soil(0.48f));
                 }
                 scorch.Add(new Vector3(at.x, floor, at.z), 13f * size);
             }
-            for (int i = 0; i < 190; i++)
+            for (int i = 0; i < Mathf.RoundToInt(190f * few); i++)
             {
                 Vector3 d = Random.onUnitSphere;
                 if (low) d.y = Mathf.Abs(d.y);
                 Emit(sparks, at, d * (size * Random.Range(14f, 62f)) + drift * 0.3f, Random.Range(0.2f, 0.55f), Random.Range(0.5f, 2.4f), Spark());
             }
-            for (int i = 0; i < 90; i++)
-                Emit(embers, at + Random.insideUnitSphere * (4f * size), Random.insideUnitSphere * 9f + Vector3.up * Random.Range(3f, 16f),
+            for (int i = 0; i < Mathf.RoundToInt(90f * few); i++)
+                Emit(embers, at + Random.insideUnitSphere * (4f * size), (Random.insideUnitSphere * 9f + Vector3.up * Random.Range(3f, 16f)) * few,
                     Random.Range(0.2f, 0.5f), Random.Range(2f, 5f), Spark());
-            for (int i = 0; i < 190; i++)
+            for (int i = 0; i < Mathf.RoundToInt(190f * few); i++)
             {
                 Vector3 d = Outwards(low ? 12f : -60f, 74f);
                 bool big = i % 12 == 0;
-                shrapnel.Add(at + d * 2f, d * (size * Random.Range(9f, big ? 30f : 50f)) + drift * Random.Range(0.2f, 0.7f),
-                    big ? Random.Range(1f, 1.9f) : Random.Range(0.12f, 0.8f), Random.value < 0.62f ? Shrapnel.Kind.Charred : Scrap(), i < 9 ? Random.Range(1f, 3f) : 0f);
+                shrapnel.Add(at + d * (2f * few), d * (size * Random.Range(9f, big ? 30f : 50f)) + drift * Random.Range(0.2f, 0.7f),
+                    (big ? Random.Range(1f, 1.9f) : Random.Range(0.12f, 0.8f)) * few, Random.value < 0.62f ? Shrapnel.Kind.Charred : Scrap(), i < 9 ? Random.Range(1f, 3f) : 0f);
             }
             booms.Add(new Boom { at = at, size = size });
             jolt = Mathf.Max(jolt, 70f * size);
@@ -541,14 +556,15 @@ namespace PlaneCrash
             }
             float floor = ground.Height(at.x, at.z);
             if (at.y - floor > 15f) return;
-            for (int i = 0; i < 10; i++)
+            int pools = Mathf.RoundToInt(10f * few);
+            for (int i = 0; i < pools; i++)
             {
-                float out01 = (i + 1) / 10f;
-                Vector2 around = Random.insideUnitCircle.normalized * (3f + out01 * 17f);
+                float out01 = (i + 1) / (float)pools;
+                Vector2 around = Random.insideUnitCircle.normalized * ((3f + out01 * 17f) * flames);
                 var spot = new Vector3(at.x + around.x, 0f, at.z + around.y);
                 spot.y = ground.Height(spot.x, spot.z) + 0.4f;
                 Ignite(-1, spot, Random.Range(1.8f, 3.4f), Random.Range(45f, 90f), i % 4 == 1, 0.2f + out01 * 2.5f);
-                scorch.Add(spot, Random.Range(3.5f, 7.5f));
+                scorch.Add(spot, Random.Range(3.5f, 7.5f) * lift);
             }
         }
 
@@ -563,15 +579,15 @@ namespace PlaneCrash
             if (fire.time <= 0f || fire.age < 1f) return;
             if (fire.node >= 0 && math.lengthsq(aircraft.vel[fire.node]) > 100f) return;      // only in wreckage at rest
             Vector3 at = (fire.node >= 0 ? At(fire.node) : fire.at) + Vector3.up;
-            flashes.Add(new Flash { at = at + Vector3.up, size = 0.12f });
-            Emit(glow, at, Vector3.zero, 9f, 0.2f, new Color(1f, 0.7f, 0.35f, 0.8f));
-            volumes.Burst(Volumes.Kind.Fireball, at, Vector3.up * 3f, Random.Range(2f, 3.4f), Random.Range(0.7f, 1.3f));
-            for (int i = 0; i < 45; i++)
-                Emit(sparks, at, Outwards(5f, 80f) * Random.Range(8f, 30f), Random.Range(0.18f, 0.4f), Random.Range(0.4f, 1.5f), Spark());
-            for (int i = 0; i < 12; i++)
-                shrapnel.Add(at, Outwards(20f, 75f) * Random.Range(6f, 24f), Random.Range(0.1f, 0.45f), Random.value < 0.6f ? Shrapnel.Kind.Charred : Scrap(),
+            flashes.Add(new Flash { at = at + Vector3.up, size = 0.12f * bulk });
+            Emit(glow, at, Vector3.zero, 9f * few, 0.2f, new Color(1f, 0.7f, 0.35f, 0.8f));
+            volumes.Burst(Volumes.Kind.Fireball, at, Vector3.up * 3f, Random.Range(2f, 3.4f) * few, Random.Range(0.7f, 1.3f));
+            for (int i = 0; i < Mathf.RoundToInt(45f * few); i++)
+                Emit(sparks, at, Outwards(5f, 80f) * (Random.Range(8f, 30f) * few), Random.Range(0.18f, 0.4f), Random.Range(0.4f, 1.5f), Spark());
+            for (int i = 0; i < Mathf.RoundToInt(12f * few); i++)
+                shrapnel.Add(at, Outwards(20f, 75f) * (Random.Range(6f, 24f) * few), Random.Range(0.1f, 0.45f) * few, Random.value < 0.6f ? Shrapnel.Kind.Charred : Scrap(),
                     i < 2 ? Random.Range(1f, 3f) : 0f);
-            booms.Add(new Boom { at = at, size = 0.16f });
+            booms.Add(new Boom { at = at, size = 0.16f * bulk });
         }
 
         /// <summary>Burning fuel creeping on across the grass.</summary>
@@ -584,19 +600,18 @@ namespace PlaneCrash
             if (from.time < 10f || from.age < 2f || from.node >= 0 && math.lengthsq(aircraft.vel[from.node]) > 9f) return;
             Vector3 at = from.node >= 0 ? At(from.node) : from.at;
             if (at.y - ground.Height(at.x, at.z) > 6f) return;
-            Vector2 step = Random.insideUnitCircle.normalized * Random.Range(2.5f, 7f) + new Vector2(1.4f, 0.6f);
+            Vector2 step = (Random.insideUnitCircle.normalized * Random.Range(2.5f, 7f) + new Vector2(1.4f, 0.6f)) * lift;
             var spot = new Vector3(at.x + step.x, 0f, at.z + step.y);
             spot.y = ground.Height(spot.x, spot.z) + 0.2f;
             if (Mathf.Abs(spot.x) < 24f && Mathf.Abs(spot.z) < 1500f && Random.value < 0.7f) return;      // little to burn on tarmac
             Ignite(-1, spot, Random.Range(0.5f, 1.1f), Random.Range(18f, 40f), false);
-            scorch.Add(spot, Random.Range(2.5f, 4.5f));
+            scorch.Add(spot, Random.Range(2.5f, 4.5f) * lift);
         }
 
         // ------------------------------------------------------------ every frame
         public void Update(float dt, List<Flake> flakes)
         {
             jolt = 0f;
-            booms.Clear();
             if (dt <= 0f) return;
             using var timed = updating.Auto();
 
@@ -620,7 +635,7 @@ namespace PlaneCrash
                 if (p.main)
                 {
                     FuelFire(at);
-                    if (p.size > 0.95f) Inferno(at, p.size);
+                    if (p.size > 0.95f && !aircraft.frame.helicopter) Inferno(at, p.size);
                 }
             }
 
@@ -669,7 +684,7 @@ namespace PlaneCrash
                     float force = Mathf.Clamp(speed / 40f, 0.15f, 1.8f);
                     Emit(dust, at + Random.insideUnitSphere + Vector3.up * 0.6f,
                         along * Random.value + new Vector3(Random.Range(-10f, 10f), Random.Range(1f, 8f), Random.Range(-10f, 10f)) * force,
-                        Random.Range(2.2f, 4.4f) * (0.5f + force), Random.Range(1.6f, 4.5f), Soil(0.3f));
+                        Random.Range(2.2f, 4.4f) * (0.5f + force) * lift, Random.Range(1.6f, 4.5f), Soil(0.3f));
                     for (int i = 0; i < 1 && clodsLeft > 0 && speed > 12f; i++, clodsLeft--)
                         shrapnel.Add(at + Vector3.up * 0.3f + Random.insideUnitSphere, along * Random.value + new Vector3(Random.Range(-11f, 11f), Random.Range(4f, 22f), Random.Range(-11f, 11f)) * force * 0.8f,
                             Random.Range(0.08f, 0.4f), Shrapnel.Kind.Earth);
@@ -679,8 +694,8 @@ namespace PlaneCrash
                         geysers--;
                         geyserWait = 0.07f;
                         for (int i = 0; i < 9; i++)
-                            Emit(dust, at + Random.insideUnitSphere * 2f + Vector3.up, along * 0.4f + new Vector3(Random.Range(-5f, 5f), Random.Range(6f, 11f + speed * 0.16f), Random.Range(-5f, 5f)),
-                                Random.Range(4f, 8.5f), Random.Range(2f, 4.5f), Soil(0.36f));
+                            Emit(dust, at + Random.insideUnitSphere * 2f + Vector3.up, along * 0.4f + new Vector3(Random.Range(-5f, 5f), Random.Range(6f, 11f + speed * 0.16f) * lift, Random.Range(-5f, 5f)),
+                                Random.Range(4f, 8.5f) * lift, Random.Range(2f, 4.5f), Soil(0.36f));
                         for (int i = 0; i < 7; i++)
                             shrapnel.Add(at + Vector3.up * 0.5f, along * 0.5f + Outwards(35f, 85f) * Random.Range(10f, 14f + speed * 0.28f), Random.Range(0.12f, 0.5f), Shrapnel.Kind.Earth);
                     }
@@ -758,7 +773,7 @@ namespace PlaneCrash
                 var at = new Vector3(burst.x, burst.y + 1f, burst.z);
                 float power = burst.w;
                 jolt = Mathf.Max(jolt, 45f);
-                for (int i = 0; i < 24 && bursts < 40; i++)
+                for (int i = 0; i < Mathf.RoundToInt(24f * few) && bursts < 40; i++)
                 {
                     Vector3 d = Outwards(8f, 50f);
                     var kind = Scrap();
@@ -822,7 +837,7 @@ namespace PlaneCrash
                 Vector3 at = At(node), v = aircraft.vel[node];
 
                 // torn insulation and scraps
-                for (int i = 0; i < 55; i++)
+                for (int i = 0; i < Mathf.RoundToInt(55f * few); i++)
                     shrapnel.Add(at + Random.insideUnitSphere * 1.5f, v * Random.Range(0.7f, 1f) + Random.insideUnitSphere * 11f, Random.Range(0.1f, 0.75f),
                         i < 8 ? Shrapnel.Kind.Insulation : i < 14 ? Shrapnel.Kind.Paper : Scrap());
 
@@ -842,9 +857,9 @@ namespace PlaneCrash
                 }
                 else if (name.StartsWith("fuselage"))
                 {
-                    for (int i = 0; i < 34; i++)
+                    for (int i = 0; i < Mathf.RoundToInt(34f * few); i++)
                     {
-                        bool seat = i < 10, bag = !seat && i < 20;
+                        bool seat = i < Mathf.RoundToInt(10f * few), bag = !seat && i < Mathf.RoundToInt(20f * few);
                         shrapnel.Add(at + Random.insideUnitSphere * 1.5f, v * Random.Range(0.75f, 1f) + Random.insideUnitSphere * 8f + Vector3.up * 2f,
                             seat ? Random.Range(0.9f, 1.2f) : bag ? Random.Range(0.45f, 0.9f) : Random.Range(0.18f, 0.35f),
                             seat ? Shrapnel.Kind.Seat : bag ? (i % 2 == 0 ? Shrapnel.Kind.RedBag : Shrapnel.Kind.BlueBag) : Shrapnel.Kind.Paper);
@@ -942,8 +957,8 @@ namespace PlaneCrash
                         Ignite(leak.node, at, leak.size, leak.burn, false);
                         popUntil = Mathf.Max(popUntil, 20f);
                         flashes.Add(new Flash { at = at + Vector3.up, size = 0.15f });
-                        Emit(glow, at, v * 0.5f, 7f * leak.size, 0.22f, new Color(1f, 0.62f, 0.25f, 0.8f));
-                        volumes.Burst(Volumes.Kind.Fireball, at, v * 0.5f, leak.size * 2.6f, 1.1f);
+                        Emit(glow, at, v * 0.5f, 7f * leak.size * few, 0.22f, new Color(1f, 0.62f, 0.25f, 0.8f));
+                        volumes.Burst(Volumes.Kind.Fireball, at, v * 0.5f, leak.size * 2.6f * few, 1.1f);
                         if (leak.blast > 0f) Later(leak.node, Random.Range(0.15f, 0.9f), leak.blast);
                     }
                 }
@@ -963,8 +978,8 @@ namespace PlaneCrash
                 {
                     Vector3 spot = at + Vector3.down * 0.6f - v * (dt * (i + Random.value) / along) + Random.insideUnitSphere * 0.15f;
                     Vector3 jet = Vector3.down * Random.Range(1.5f, 4f) + Random.insideUnitSphere * 1.3f;
-                    if (leak.steady) Emit(vapour, spot, v * 0.18f + jet * 0.6f, Random.Range(1.9f, 2.9f), Random.Range(1.8f, 3.2f), White(0.7f * flow));
-                    else Emit(vapour, spot, v * 0.3f + jet, Random.Range(1.7f, 2.6f) * leak.size, Random.Range(0.6f, 1.4f), White(0.62f * flow));
+                    if (leak.steady) Emit(vapour, spot, v * 0.18f + jet * 0.6f, Random.Range(1.9f, 2.9f) * few, Random.Range(1.8f, 3.2f), White(0.7f * flow));
+                    else Emit(vapour, spot, v * 0.3f + jet, Random.Range(1.7f, 2.6f) * leak.size * few, Random.Range(0.6f, 1.4f), White(0.62f * flow));
                 }
             }
         }
@@ -1048,20 +1063,20 @@ namespace PlaneCrash
                     }
                     Color blaze = Blaze();
                     blaze.a = strength * 0.4f + 0.6f;
-                    Emit(flame, spot, v * 0.4f + outward * Random.Range(0.4f, 2f) + Vector3.up * Random.Range(2f, 6.5f),
+                    Emit(flame, spot, v * 0.4f + outward * Random.Range(0.4f, 2f) + Vector3.up * (Random.Range(2f, 6.5f) * lift),
                         size * Random.Range(0.5f, 1.3f), Random.Range(0.35f, 0.95f), blaze);
                     if (Random.value < 0.14f)
-                        Emit(embers, spot, v * 0.2f + Random.insideUnitSphere * 3f + Vector3.up * Random.Range(3f, 10f),
+                        Emit(embers, spot, v * 0.2f + Random.insideUnitSphere * 3f + Vector3.up * (Random.Range(3f, 10f) * lift),
                             Random.Range(0.16f, 0.36f), Random.Range(1.5f, 3.5f), Spark());
                 }
 
                 fire.smokeClock -= dt;
                 for (int guard = 0; fire.smokeClock <= 0f && guard < 3; guard++)
                 {
-                    fire.smokeClock += fire.tall ? 0.09f : 0.22f;
+                    fire.smokeClock += (fire.tall ? 0.09f : 0.22f) / lift;
                     Emit(smoke, at + Random.insideUnitSphere * size + Vector3.up * (size * 2.6f),
-                        v * 0.12f + Vector3.up * Random.Range(3.5f, 7.5f) + Random.insideUnitSphere,
-                        size * Random.Range(2f, 3.4f) + 1f, fire.tall ? Random.Range(11f, 19f) : Random.Range(5f, 10f), Fumes(fire.age, fire.time));
+                        v * 0.12f + Vector3.up * (Random.Range(3.5f, 7.5f) * lift) + Random.insideUnitSphere,
+                        size * Random.Range(2f, 3.4f) + lift, (fire.tall ? Random.Range(11f, 19f) : Random.Range(5f, 10f)) * lift, Fumes(fire.age, fire.time));
                 }
             }
         }
@@ -1161,6 +1176,15 @@ namespace PlaneCrash
                 Vector3 at = fire.node >= 0 ? At(fire.node) : fire.at;
                 total += Mathf.Clamp01(fire.time / 10f) * fire.size * 0.2f / (1f + Vector3.Distance(at, listener) / 40f);
             }
+            return Mathf.Clamp01(total);
+        }
+
+        /// <summary>How much fuel can be heard pouring out, 0 to 1.</summary>
+        public float Hiss(Vector3 listener)
+        {
+            float total = 0f;
+            foreach (Leak leak in leaks)
+                total += Mathf.Clamp01(leak.time * 0.25f) * leak.size * 0.7f / (1f + Vector3.Distance(At(leak.node), listener) / 30f);
             return Mathf.Clamp01(total);
         }
 

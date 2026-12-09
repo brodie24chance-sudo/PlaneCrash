@@ -195,6 +195,14 @@ namespace PlaneCrash
                     seats.Box(new float3(x, 4.1f, z - 0.25f), new float3(0.4f, 0.72f, 0.1f));
                     floor.Box(new float3(x, 3.49f, z), new float3(0.3f, 0.36f, 0.06f));
                 }
+
+            var deck = Part("Interior_Seats_Crew", new Color(0.11f, 0.17f, 0.36f), 0.85f, 0f);
+            foreach (float x in new[] { -0.45f, 0.45f })
+            {
+                deck.Box(new float3(x, 3.72f, 14.4f), new float3(0.4f, 0.12f, 0.44f));
+                deck.Box(new float3(x, 4.1f, 14.15f), new float3(0.4f, 0.72f, 0.1f));
+                floor.Box(new float3(x, 3.49f, 14.4f), new float3(0.3f, 0.36f, 0.06f));
+            }
         }
     }
 }

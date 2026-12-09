@@ -43,6 +43,7 @@ namespace PlaneCrash
         public NativeArray<Beam> beams;
         [ReadOnly] public NativeArray<Panel> panels;
         [ReadOnly] public NativeArray<EngineSpec> engines;
+        [ReadOnly] public NativeArray<float3> push;      // rotor and the like; empty for the aeroplanes
         public NativeList<int> broken;
         public NativeList<float4> impacts;        // position, speed
         public NativeArray<float> slam;           // hardest speed each node met the ground at this step
@@ -196,6 +197,8 @@ namespace PlaneCrash
                 float k = 0.5f * Air * area * speed * invMass[i] * h;
                 vel[i] = v / (1f + k);
             }
+
+            for (int i = 0; i < push.Length; i++) Push(i, push[i], h);
 
             for (int e = 0; e < engines.Length; e++)
             {

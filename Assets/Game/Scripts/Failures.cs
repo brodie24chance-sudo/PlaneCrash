@@ -28,6 +28,7 @@ namespace PlaneCrash
         {
             if (name.StartsWith("Interior")) return -1;
             int side = Has(name, "L") ? -1 : Has(name, "R") ? 1 : 0;
+            if (name.StartsWith("Mast")) return Key(PartKind.Engine, 0, 0);
             if (name.StartsWith("Engine") || name.StartsWith("Pylon"))
                 return Key(PartKind.Engine, 0, Airframe.EngineOf(name));
             if (name.StartsWith("Gear"))
@@ -75,6 +76,7 @@ namespace PlaneCrash
                 case PartKind.Engine: return index < frame.engineTitles.Length ? frame.engineTitles[index] : "Engine";
                 case PartKind.Wing: return hand + "wing, " + (index == 0 ? "inner" : index == 1 ? "middle" : "outer") + " part";
                 case PartKind.Fuselage:
+                    if (frame.helicopter) return new[] { "Nose", "Cockpit", "Cabin", "Rear cabin", "Engine deck", "Tail boom" }[index];
                     return new[] { "Nose and cockpit", "Front cabin", "Forward-middle cabin", "Rear-middle cabin", "Rear cabin", "Tail section" }[index];
                 case PartKind.Tailplane: return hand + "tailplane";
                 case PartKind.Fin: return "Tail fin";
@@ -114,13 +116,28 @@ namespace PlaneCrash
                     if (j.name == joint && !j.torn) { Joint found = j; Add(label, () => found.torn = true); }
             }
 
+            if (frame.helicopter)
+            {
+                var kind = Parts.KindOf(key);
+                if (kind == PartKind.Engine || kind == PartKind.Fuselage)
+                {
+                    if (aircraft.bladesLeft > 0) Add("Break a rotor blade", () => aircraft.LoseBlade());
+                    Break("Tear off the rotor mast", "mast");
+                }
+                if (kind == PartKind.Fin || kind == PartKind.Fuselage)
+                {
+                    if (!aircraft.tailRotorLost) Add("Lose the tail rotor", () => aircraft.LoseTailRotor());
+                    Break("Snap the tail boom", "boom");
+                }
+            }
+
             switch (Parts.KindOf(key))
             {
                 case PartKind.Engine:
                 {
                     if (index >= aircraft.engineRunning.Length || aircraft.EngineGone(index)) break;
                     EngineSpec spec = frame.engines[index];
-                    if (!aircraft.FanGone(index))
+                    if (!frame.helicopter && !aircraft.FanGone(index))
                     {
                         Add("Throw a blade", () => aircraft.ThrowBlade(index));
                         Add("Burst the disc", () => aircraft.ThrowBlade(index, true));
@@ -137,7 +154,7 @@ namespace PlaneCrash
                             effects.SetAlight(spec.start + spec.count / 2, 1f);
                             aircraft.BurnEngine(index, UnityEngine.Random.Range(9f, 16f));
                         });
-                    if (!aircraft.InletGone(index)) Add("Tear off inlet", () => aircraft.TearInlet(index));
+                    if (!frame.helicopter && !aircraft.InletGone(index)) Add("Tear off inlet", () => aircraft.TearInlet(index));
                     Add("Rip it off", () => aircraft.TearEngine(index));
                     break;
                 }

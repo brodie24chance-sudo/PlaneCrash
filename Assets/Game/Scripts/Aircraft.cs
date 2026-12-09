@@ -95,6 +95,7 @@ namespace PlaneCrash
             burnt = new NativeArray<float>(n, Allocator.Persistent);
             aflame = new NativeArray<float>(n, Allocator.Persistent);
             dirt = new NativeArray<float>(n, Allocator.Persistent);
+            push = new NativeArray<float3>(frame.helicopter ? n : 0, Allocator.Persistent);
             crush = new float[n];
             BuildCollision();
             BuildRam();
@@ -105,8 +106,8 @@ namespace PlaneCrash
             ringMid = Ring(0f);
             ringBack = Ring(-frame.attitudeSpan);
 
-            gearDown = wheelsDown;
-            gearUp = wheelsDown ? 0f : 1f;
+            gearDown = wheelsDown || frame.helicopter;        // skids are always down
+            gearUp = gearDown ? 0f : 1f;
 
             quaternion attitude = quaternion.RotateX(-math.radians(pitchDegrees));
             var model = new float3[n];
@@ -137,6 +138,7 @@ namespace PlaneCrash
             airspeed = speed;
             UpdateState(0f);
             InitRigid();
+            if (frame.helicopter) InitHeli();
         }
 
         int Ring(float z)
@@ -176,7 +178,8 @@ namespace PlaneCrash
             treeHits.Clear();
             if (dt <= 0f) return;
             for (int i = 0; i < slam.Length; i++) slam[i] = 0f;
-            if (frame.conventional) HandFly(dt, input);
+            if (frame.helicopter) Hover(dt, input);
+            else if (frame.conventional) HandFly(dt, input);
             else FlyByWire(dt, input);
             UpdateSystems(dt, input);
             CheckEngines(dt);
@@ -197,7 +200,7 @@ namespace PlaneCrash
                 pos = pos, prev = prev, vel = vel,
                 invMass = invMass, damage = damage, info = info,
                 soil = soil, soilAt = soilAt,
-                beams = beams, panels = panels, engines = engines,
+                beams = beams, panels = panels, engines = engines, push = push,
                 broken = broken, impacts = impacts, slam = slam,
                 contacts = contacts.AsArray(),
                 rigidity = rigidity,
@@ -208,6 +211,7 @@ namespace PlaneCrash
                 treePairs = treePairs.AsArray(), struck = struck
             }.Run();
             AfterTrees(dt);
+            if (frame.helicopter) RotorStrikes(dt);
 
             FlyOff(dt);
             BurstFans();
@@ -619,7 +623,7 @@ namespace PlaneCrash
 
         void UpdateSystems(float dt, PilotInput input)
         {
-            throttle = math.saturate(throttle + input.throttle * dt * 0.5f);
+            if (!frame.helicopter) throttle = math.saturate(throttle + input.throttle * dt * 0.5f);   // Hover sets its own
             if (!hydraulicsLost) flaps = Approach(flaps, flapSetting / 3f, dt * frame.flapRate);
             else if (gearUp < 0.999f) gearDown = true;      // it can only fall out under its own weight
             UpdateGear(dt);
@@ -726,6 +730,12 @@ namespace PlaneCrash
             float3 f = math.normalizesafe(RingCentre(ringFront, pos) - RingCentre(ringBack, pos), forward);
             float3 top = (float3)(pos[frame.rings[ringMid][frame.around / 4]] - pos[frame.rings[ringMid][frame.around * 3 / 4]]);
             float3 u = math.normalizesafe(top - f * math.dot(top, f), up);
+            if (levelTilt != 0f)
+            {
+                float3 level = f * math.cos(levelTilt) + u * math.sin(levelTilt);
+                u = u * math.cos(levelTilt) - f * math.sin(levelTilt);
+                f = level;
+            }
             float3 r = math.cross(u, f);
 
             float newPitch = math.asin(math.clamp(f.y, -1f, 1f));
@@ -777,6 +787,7 @@ namespace PlaneCrash
             burnt.Dispose();
             aflame.Dispose();
             dirt.Dispose();
+            push.Dispose();
             DisposeCollision();
             DisposeRigid();
             DisposeTrees();

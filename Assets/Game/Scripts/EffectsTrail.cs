@@ -83,7 +83,7 @@ namespace PlaneCrash
                 if ((other - at).sqrMagnitude < 48f * 48f) return;
             trailFires.Add(at);
             Ignite(-1, at + Vector3.up * 0.2f, Random.Range(0.55f, 1.05f), Random.Range(45f, 80f), true, 0.35f);
-            scorch.Add(at, Random.Range(2.2f, 3.6f));
+            scorch.Add(at, Random.Range(2.2f, 3.6f) * lift);
         }
     }
 }

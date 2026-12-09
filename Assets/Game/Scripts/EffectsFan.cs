@@ -33,7 +33,7 @@ namespace PlaneCrash
                 if (aircraft.InletGone(e) && (inletsSeen & (1 << e)) == 0)
                 {
                     inletsSeen |= 1 << e;
-                    booms.Add(new Boom { at = front, size = 0.14f });
+                    booms.Add(new Boom { at = front, size = 0.14f, sound = "metal_tear" });
                     jolt = Mathf.Max(jolt, 22f);
                     for (int i = 0; i < 30; i++)
                         shrapnel.Add(front + Random.insideUnitSphere, v * Random.Range(0.7f, 0.95f) + Random.insideUnitSphere * 9f,
@@ -48,18 +48,18 @@ namespace PlaneCrash
                 surgeClock[e] -= dt;
                 if (surgeClock[e] > 0f) continue;
                 surgeClock[e] = Random.Range(0.28f, 0.55f);
-                booms.Add(new Boom { at = back, size = 0.12f });
+                booms.Add(new Boom { at = back, size = 0.12f, sound = "engine_surge" });
                 flashes.Add(new Flash { at = back, size = 0.06f });
                 jolt = Mathf.Max(jolt, 9f);
-                Emit(glow, back, v, 4.5f, 0.12f, new Color(1f, 0.65f, 0.3f, 0.85f));
+                Emit(glow, back, v, 4.5f * few, 0.12f, new Color(1f, 0.65f, 0.3f, 0.85f));
                 for (int i = 0; i < 9; i++)
                     Emit(flame, back - axis * Random.Range(0f, 2.2f), v * 0.92f - axis * Random.Range(4f, 22f) + Random.insideUnitSphere * 2f,
-                        Random.Range(1.1f, 2.4f), Random.Range(0.12f, 0.3f), Blaze());
+                        Random.Range(1.1f, 2.4f) * few, Random.Range(0.12f, 0.3f), Blaze());
                 for (int i = 0; i < 4; i++)
                     Emit(flame, front + axis * Random.Range(0f, 0.9f), v * 0.95f + axis * Random.Range(2f, 8f) + Random.insideUnitSphere * 2f,
-                        Random.Range(0.8f, 1.6f), Random.Range(0.1f, 0.2f), Blaze());
+                        Random.Range(0.8f, 1.6f) * few, Random.Range(0.1f, 0.2f), Blaze());
                 for (int i = 0; i < 5; i++)
-                    Emit(smoke, back, v * 0.4f - axis * 6f + Random.insideUnitSphere * 3f, Random.Range(1.6f, 2.8f), Random.Range(0.8f, 1.6f), Soot(0.55f));
+                    Emit(smoke, back, v * 0.4f - axis * 6f + Random.insideUnitSphere * 3f, Random.Range(1.6f, 2.8f) * few, Random.Range(0.8f, 1.6f), Soot(0.55f));
             }
 
             // the pieces that left, trailing sparks for as long as the eye can follow them

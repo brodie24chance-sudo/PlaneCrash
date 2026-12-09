@@ -70,6 +70,8 @@ namespace PlaneCrash
         readonly float[] fanAngle, fanSpeed, wheelAngle, wheelSpeed;
         readonly PlaneMotion motion;           // how the parts move, if the model says; else the airliner's rules below
 
+        HeliView rotor;
+
         public PlaneView(Aircraft aircraft)
         {
             this.aircraft = aircraft;
@@ -92,6 +94,7 @@ namespace PlaneCrash
             BuildMaterials(model);
             BuildSkin(model);
             wires = new Wires(aircraft, root.transform);
+            if (frame.helicopter) rotor = new HeliView(aircraft, model, materials, root.transform);
             fragile = new NativeArray<byte>(frame.pos.Count, Allocator.Persistent);
             fresh = new NativeList<int>(900, Allocator.Persistent);
             foreach (var t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = Atmosphere.HiddenFromReflections;
@@ -134,7 +137,7 @@ namespace PlaneCrash
             var shader = Shader.Find("PlaneCrash/Skin");
             foreach (var m in model.materials)
             {
-                var material = new Material(shader) { name = m.name };
+                var material = new Material(m.name == "glass" ? Shader.Find("PlaneCrash/Glass") : shader) { name = m.name };
                 material.SetColor("_BaseColor", m.texture.Length > 0 ? Color.white : m.colour);
                 material.SetFloat("_Metallic", m.metallic);
                 material.SetFloat("_Smoothness", 1f - m.roughness);
@@ -152,13 +155,14 @@ namespace PlaneCrash
                 float panels = m.name == "fuselage_paint" ? 1f : m.name == "fin_paint" ? 3f
                     : m.name == "wing_grey" || m.name == "flap_grey" || m.name == "belly_grey" || m.name == "navy" ? 2f : 0f;
                 material.SetFloat("_Panels", panels);
+                material.SetFloat("_SeeLess", m.name.StartsWith("Interior_Seats") || m.name == "Interior_Floor" ? 1f : 0f);
                 materials.Add(material);
             }
         }
 
         static Shrapnel.Kind KindOf(string material)
         {
-            if (material == "fuselage_paint" || material.Contains("white")) return Shrapnel.Kind.Paint;
+            if (material == "fuselage_paint" || material.Contains("white") || material.Contains("red")) return Shrapnel.Kind.Paint;
             if (material == "fin_paint" || material == "navy") return Shrapnel.Kind.Navy;
             if (material.StartsWith("Interior")) return Shrapnel.Kind.Primer;
             if (material.Contains("grey")) return Shrapnel.Kind.Metal;
@@ -173,6 +177,7 @@ namespace PlaneCrash
             // the lettering on the tail engine's sides is named both _C and _L or _R, and counts as _C
             Part engine = Airframe.EnginePartOf(name);
             if (name.StartsWith("Engine")) return p == engine;
+            if (name.StartsWith("Mast")) return p == Part.Rotor;
             if (name == "Pylon_C") return p == Part.EngineC || p == Part.Fin || p == Part.Tail;      // the fairing over the tail engine
             if (name.StartsWith("Pylon_Aft")) return p == engine || p <= Part.Tail;                  // the stubs on the rear fuselage
             if (name.StartsWith("Pylon")) return p == engine || p == (left ? Part.WingL : Part.WingR);
@@ -250,7 +255,7 @@ namespace PlaneCrash
                 foreach (var part in model.parts)
                 {
                     if (part.material != m) continue;
-                    if (part.name.StartsWith("Gear_"))
+                    if (part.name.StartsWith("Gear_") || part.name.StartsWith("Rotor_"))
                     {
                         continue;
                     }
@@ -451,6 +456,7 @@ namespace PlaneCrash
 
             Gear(dt);
             wires.Update(dt);
+            rotor?.Update(dt, rotation, restNode);
         }
 
         /// <summary>Takes a ragged bite out of the skin round a spot given in model space.</summary>
@@ -497,6 +503,11 @@ namespace PlaneCrash
             }
 
             anims[0] = float4x4.identity;
+            if (aircraft.frame.helicopter)
+            {
+                for (int s = 1; s < anims.Length; s++) anims[s] = float4x4.identity;
+                return;
+            }
             if (motion != null)
             {
                 AnimateMotion();
@@ -634,6 +645,7 @@ namespace PlaneCrash
         public void Dispose()
         {
             wires.Dispose();
+            rotor?.Dispose();
             DisposeData();
             if (fragile.IsCreated) { fragile.Dispose(); fresh.Dispose(); }
             foreach (var m in meshes) UnityEngine.Object.Destroy(m);

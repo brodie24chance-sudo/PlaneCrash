@@ -17,7 +17,7 @@ namespace PlaneCrash
 
         PlaneType type = PlaneType.Airliner;
 
-        const float SpawnHeight = 520f, SpawnZ = -4200f, CruiseSpeed = 130f;
+        const float SpawnHeight = 520f, SpawnZ = -4200f, CruiseSpeed = 130f, HeliZ = -1250f;
 
         GroundField ground;
         Aircraft aircraft;
@@ -43,7 +43,12 @@ namespace PlaneCrash
         Scorch scorch;
         GrassView grass;
 
+        Dummies dummies;
+        DummyView dummyView;
+        bool seeInside;
+
         public Aircraft Aircraft => aircraft;
+        public Dummies Dummies => dummies;
         public PlaneView View => plane;
         public Effects Effects => effects;
         public bool SlowMotion { get => slowMotion; set => slowMotion = value; }
@@ -63,6 +68,8 @@ namespace PlaneCrash
             sound = new Sound(gameObject);
             scorch = new Scorch();
             grass = new GrassView(ground, scorch);
+            dummyView = new DummyView();
+            Shader.SetGlobalFloat("_SeeInside", seeInside ? 1f : 0f);
             Spawn();
             hud = new Hud(this);
             var shine = Shader.Find("PlaneCrash/Highlight");
@@ -86,13 +93,18 @@ namespace PlaneCrash
         {
             plane?.Dispose();
             effects?.Dispose();
+            dummies?.Dispose();
             aircraft?.Dispose();
             float height = Mathf.Max(SpawnHeight, GroundField.BaseHeight(0, SpawnZ) + 350f);
             Aircraft.NextType = type;
             float nose = Airframe.StartPitch(type);
-            aircraft = new Aircraft(ground, new float3(0, height, SpawnZ), CruiseSpeed, nose);
+            // the helicopter starts sitting on the runway, rotor turning, ready to lift off
+            aircraft = type == PlaneType.Helicopter
+                ? new Aircraft(ground, new float3(0, GroundField.BaseHeight(0, HeliZ) + 0.02f, HeliZ), 0f, 0f)
+                : new Aircraft(ground, new float3(0, height, SpawnZ), CruiseSpeed, nose);
             aircraft.forest = forest;
             plane = new PlaneView(aircraft);
+            dummies = new Dummies(aircraft, ground);
             effects = new Effects(aircraft, ground, scorch);
             view = CameraView.Chase;
             followHeading = 0f;
@@ -132,7 +144,7 @@ namespace PlaneCrash
                 input.throttle = (keys.leftShiftKey.isPressed ? 1f : 0f) - (keys.leftCtrlKey.isPressed ? 1f : 0f);
                 input.brake = keys.spaceKey.isPressed;
 
-                if (keys.gKey.wasPressedThisFrame) ToggleGear();
+                if (keys.gKey.wasPressedThisFrame && !aircraft.frame.helicopter) ToggleGear();
                 if (keys.fKey.wasPressedThisFrame) aircraft.flapSetting = Mathf.Min(aircraft.flapSetting + 1, 3);
                 if (keys.vKey.wasPressedThisFrame) aircraft.flapSetting = Mathf.Max(aircraft.flapSetting - 1, 0);
                 if (keys.cKey.wasPressedThisFrame) NextView();
@@ -142,6 +154,7 @@ namespace PlaneCrash
                 if (keys.kKey.wasPressedThisFrame) RipEngine();
                 if (keys.jKey.wasPressedThisFrame) ThrowBlade();
                 if (keys.hKey.wasPressedThisFrame) hud.ToggleHelp();
+                if (keys.iKey.wasPressedThisFrame) SeeInside();
                 if (keys.rKey.wasPressedThisFrame) Spawn();
                 if (keys.nKey.wasPressedThisFrame) NextPlane();
                 if (keys.xKey.wasPressedThisFrame) aircraft.speedBrake = !aircraft.speedBrake;
@@ -158,7 +171,7 @@ namespace PlaneCrash
                 input.yaw += (pad.rightShoulder.isPressed ? 1f : 0f) - (pad.leftShoulder.isPressed ? 1f : 0f);
                 input.throttle += pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
                 input.brake |= pad.buttonSouth.isPressed;
-                if (pad.dpad.down.wasPressedThisFrame) ToggleGear();
+                if (pad.dpad.down.wasPressedThisFrame && !aircraft.frame.helicopter) ToggleGear();
                 if (pad.dpad.right.wasPressedThisFrame) aircraft.flapSetting = Mathf.Min(aircraft.flapSetting + 1, 3);
                 if (pad.dpad.left.wasPressedThisFrame) aircraft.flapSetting = Mathf.Max(aircraft.flapSetting - 1, 0);
                 if (pad.buttonNorth.wasPressedThisFrame) NextView();
@@ -173,6 +186,7 @@ namespace PlaneCrash
 
             Flutter(dt);
             aircraft.Step(dt, input);
+            dummies.Step(dt);
             runwayScars.Add(aircraft);
             plane.Update(dt);
             effects.SetTimeScale(timeScale);
@@ -180,9 +194,10 @@ namespace PlaneCrash
             foreach (var boom in effects.booms)
             {
                 float away = Vector3.Distance(eye.transform.position, boom.at);
-                sound.Blast(away, boom.size);
+                sound.Blast(away, boom.size, boom.at.y - GroundField.BaseHeight(boom.at.x, boom.at.z) < 15f, boom.sound);
                 atmosphere.Kick(boom.size * 75f / (away + 45f));
             }
+            effects.booms.Clear();
             hud.Update(Time.unscaledDeltaTime);
         }
 
@@ -194,7 +209,9 @@ namespace PlaneCrash
             scenery.Draw(eye.transform.position);
             grass.Draw(eye.transform.position);
             effects.Draw();
-            sound.Update(aircraft, effects.jolt, effects.Roar(eye.transform.position), Vector3.Distance(eye.transform.position, aircraft.centre), timeScale, Time.deltaTime);
+            dummyView.Draw(dummies, eye.transform.position);
+            Vector3 ear = eye.transform.position;
+            sound.Update(aircraft, effects.Roar(ear), effects.Hiss(ear), ear, timeScale, Time.deltaTime);
             atmosphere.Update(aircraft.centre, Time.deltaTime);
         }
 
@@ -206,6 +223,13 @@ namespace PlaneCrash
         }
 
         public void Restart() => Spawn();
+
+        /// <summary>Turns the aircraft's skin see-through, to watch the dummies in their seats.</summary>
+        public void SeeInside()
+        {
+            seeInside = !seeInside;
+            Shader.SetGlobalFloat("_SeeInside", seeInside ? 1f : 0f);
+        }
 
         public void RepairGround()
         {
@@ -267,7 +291,9 @@ namespace PlaneCrash
         {
             Vector3 v = aircraft.velocity;
             Vector3 side = Vector3.Cross(Vector3.up, v.normalized);
-            flyByPoint = (Vector3)aircraft.centre + v * 2.2f + side * 45f;
+            float off = aircraft.frame.helicopter ? 18f : 45f;
+            if (v.sqrMagnitude < 4f) side = Vector3.right;
+            flyByPoint = (Vector3)aircraft.centre + v * 2.2f + side * off;
             flyByPoint.y = Mathf.Max(flyByPoint.y - 8f, GroundField.BaseHeight(flyByPoint.x, flyByPoint.z) + 6f);
         }
 
@@ -298,6 +324,12 @@ namespace PlaneCrash
         /// <summary>Breaks a fan blade out of the next engine that still has them all.</summary>
         public void ThrowBlade()
         {
+            if (aircraft.frame.helicopter)
+            {
+                aircraft.LoseBlade();
+                shake = 1f;
+                return;
+            }
             for (int e = 0; e < aircraft.engineRunning.Length; e++)
             {
                 if (!aircraft.ThrowBlade(e)) continue;
@@ -346,6 +378,11 @@ namespace PlaneCrash
             Quaternion rotation;
             float fov = 58f;
 
+            bool heli = aircraft.frame.helicopter;
+            eye.nearClipPlane = heli && view == CameraView.Cockpit ? 0.08f : 0.4f;
+            // behind its nose while it is whole; a spinning or broken one must not whirl the camera round
+            if (heli && aircraft.brokenCount == 0 && !aircraft.tailRotorLost && aircraft.airspeed < 25f)
+                followHeading = Mathf.LerpAngle(followHeading, aircraft.heading * Mathf.Rad2Deg, 1f - Mathf.Exp(-real * 2.5f));
             if (aircraft.airspeed > 25f)
             {
                 Vector3 v = aircraft.velocity;
@@ -356,11 +393,19 @@ namespace PlaneCrash
             if (view == CameraView.Cockpit)
             {
                 int tip = aircraft.frame.noseTip;
-                position = centre + (Vector3)(aircraft.forward * aircraft.frame.cockpitForward + aircraft.up * aircraft.frame.cockpitUp);
+                position = centre + (Vector3)(aircraft.forward * aircraft.frame.cockpitForward + aircraft.up * aircraft.frame.cockpitUp
+                    + aircraft.right * aircraft.frame.cockpitRight);
                 if (Vector3.Distance((float3)aircraft.pos[tip], centre) < aircraft.frame.cockpitMin || aircraft.brokenCount > 120)
                     position = (Vector3)(float3)aircraft.pos[tip] + (Vector3)aircraft.up * 1.2f;
                 rotation = Quaternion.LookRotation(aircraft.forward, aircraft.up);
                 fov = 68f;
+            }
+            else if (view == CameraView.Wing && heli)
+            {
+                // out along the boom, looking back at the cabin under the turning rotor
+                position = centre + (Vector3)(aircraft.right * -3.6f + aircraft.up * 0.9f + aircraft.forward * -5.2f);
+                rotation = Quaternion.LookRotation(centre + (Vector3)(aircraft.up * 0.6f + aircraft.forward * 1.5f) - position, aircraft.up);
+                fov = 62f;
             }
             else if (view == CameraView.Wing)
             {
@@ -379,10 +424,10 @@ namespace PlaneCrash
             {
                 Quaternion orbit = Quaternion.Euler(orbitPitch, followHeading + orbitYaw, 0);
                 position = centre + orbit * new Vector3(0, 0, -orbitDistance);
-                rotation = Quaternion.LookRotation(centre + Vector3.up * 2f - position);
+                rotation = Quaternion.LookRotation(centre + Vector3.up * (heli ? 0.8f : 2f) - position);
             }
 
-            float floor = GroundField.BaseHeight(position.x, position.z) + 2f;
+            float floor = GroundField.BaseHeight(position.x, position.z) + (heli ? (view == CameraView.Cockpit ? 0.2f : 0.8f) : 2f);
             if (position.y < floor)
             {
                 position.y = floor;
@@ -401,6 +446,9 @@ namespace PlaneCrash
             Destroy(hoverGlow);
             plane?.Dispose();
             effects?.Dispose();
+            dummies?.Dispose();
+            dummyView?.Dispose();
+            Shader.SetGlobalFloat("_SeeInside", 0f);
             aircraft?.Dispose();
             terrain?.Dispose();
             runwayScars?.Dispose();

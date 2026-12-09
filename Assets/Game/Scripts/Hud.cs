@@ -182,7 +182,8 @@ namespace PlaneCrash
 
             var power = Ui.Box(card, true);
             power.style.marginTop = 10f;
-            Ui.Text(power, "THROTTLE", 11f, Ui.Dim, true).style.width = 78f;
+            powerName = Ui.Text(power, "THROTTLE", 11f, Ui.Dim, true);
+            powerName.style.width = 78f;
             Bar(power, 8f, out throttleFill).style.flexGrow = 1f;
             throttle = Ui.Text(power, "0%", 14f, Ui.Ink, true);
             throttle.style.width = 46f;
@@ -205,7 +206,18 @@ namespace PlaneCrash
 
             gearRow = Ui.Box(card, true);
             gearRow.style.marginTop = 8f;
+
+            rotorRow = Ui.Box(card, true);
+            rotorRow.style.marginTop = 8f;
+            Ui.Text(rotorRow, "ROTOR", 11f, Ui.Dim, true).style.width = 78f;
+            Bar(rotorRow, 8f, out rotorFill).style.flexGrow = 1f;
+            rotorText = Ui.Text(rotorRow, "100%", 14f, Ui.Ink, true);
+            rotorText.style.width = 46f;
+            rotorText.style.unityTextAlign = TextAnchor.MiddleRight;
         }
+
+        Label powerName, rotorText;
+        VisualElement rotorRow, rotorFill;
 
         void BuildEngines()
         {
@@ -256,10 +268,15 @@ namespace PlaneCrash
 
             gearRow.Clear();
             lamps.Clear();
-            Ui.Text(gearRow, "GEAR", 11f, Ui.Dim, true).style.width = 78f;
+            bool heli = a.frame.helicopter;
+            powerName.text = heli ? "COLLECTIVE" : "THROTTLE";
+            flapRow.Show(!heli);
+            rotorRow.Show(heli);
+            Help(heli);
+            Ui.Text(gearRow, heli ? "SKIDS" : "GEAR", 11f, Ui.Dim, true).style.width = 78f;
             for (int l = 0; l < a.frame.gear.Count; l++)
             {
-                var lamp = Ui.Text(gearRow, l == 0 ? "NOSE" : l == 1 ? "L" : l == 2 ? "R" : "CTR", 11f, Ui.Ink, true);
+                var lamp = Ui.Text(gearRow, heli ? (l == 0 ? "L" : "R") : l == 0 ? "NOSE" : l == 1 ? "L" : l == 2 ? "R" : "CTR", 11f, Ui.Ink, true);
                 lamp.style.width = 46f;
                 lamp.style.marginRight = 4f;
                 lamp.style.unityTextAlign = TextAnchor.MiddleCenter;
@@ -300,13 +317,27 @@ namespace PlaneCrash
         {
             help = Corner(root, 18f, -1f, 44f, -1f);
             help.style.width = 330f;
-            string[,] lines =
+            Help(false);
+        }
+
+        /// <summary>The list of keys, which is its own thing for the helicopter.</summary>
+        void Help(bool heli)
+        {
+            help.Clear();
+            string[,] lines = heli ? new[,]
+            {
+                { "Shift / Ctrl", "climb / descend" }, { "W / S", "fly forward / back" }, { "A / D", "sideways, bank" }, { "Q / E", "turn" },
+                { "let go", "it levels, stops and hovers" }, { "C", "camera" }, { "Mouse drag, wheel", "look, zoom" },
+                { "Tab", "failures menu" }, { "Esc", "menu" }, { "P / T", "freeze / slow motion" },
+                { "B / K / J", "break up, lose engine / blade" }, { "N", "other aircraft" }, { "R", "new aircraft" },
+                { "Backspace", "repair the ground" }, { "I", "see inside" }, { "H", "hide this" }
+            } : new[,]
             {
                 { "W / S", "nose down / up" }, { "A / D", "roll" }, { "Q / E", "rudder" }, { "Shift / Ctrl", "throttle" },
                 { "G", "landing gear" }, { "F / V", "flaps down / up" }, { "X", "spoilers" }, { "Space", "wheel brakes" },
                 { "C", "camera" }, { "Mouse drag, wheel", "look, zoom" }, { "Tab", "failures menu" }, { "Esc", "menu" },
                 { "P / T", "freeze / slow motion" }, { "B / K / J", "break up, lose engine / blade" }, { "N", "other plane" },
-                { "R", "new aircraft" }, { "Backspace", "repair the ground" }, { "H", "hide this" }
+                { "R", "new aircraft" }, { "Backspace", "repair the ground" }, { "I", "see inside the plane" }, { "H", "hide this" }
             };
             for (int i = 0; i < lines.GetLength(0); i++)
             {
@@ -417,6 +448,12 @@ namespace PlaneCrash
             load.style.color = Mathf.Abs(a.gLoad) > 2.5f ? Ui.Warn : Ui.Ink;
             throttle.text = (a.throttle * 100f).ToString("0") + "%";
             throttleFill.style.width = Length.Percent(a.throttle * 100f);
+            if (a.frame.helicopter)
+            {
+                rotorText.text = (a.rotorSpeed * 100f).ToString("0") + "%";
+                rotorFill.style.width = Length.Percent(Mathf.Clamp01(a.rotorSpeed) * 100f);
+                rotorFill.style.backgroundColor = a.bladesLeft < 4 || a.rotorSpeed < 0.8f ? Ui.Bad : Ui.Accent;
+            }
 
             for (int i = 0; i < notches.Count; i++)
             {
@@ -516,6 +553,14 @@ namespace PlaneCrash
         {
             var wanted = new List<string>();
             if (a.Stalling) wanted.Add("STALL");
+            if (a.frame.helicopter)
+            {
+                if (!a.RotorAttached) wanted.Add("ROTOR GONE");
+                else if (a.bladesLeft < 4) wanted.Add("ROTOR BLADE LOST");
+                if (a.tailRotorLost && a.RotorAttached && a.bladesLeft == 4) wanted.Add("TAIL ROTOR LOST: hold Ctrl and put it down");
+                if (!a.engineRunning[0] && !a.grounded) wanted.Add("ENGINE OUT: autorotating, steer for open ground");
+                if (a.hydraulicsLost) wanted.Add("HYDRAULICS LOST: it no longer steadies itself");
+            }
             if (diving && a.LegPosition(0) > 0.5f) wanted.Add("PULL UP");
             for (int e = 0; e < engines.Count; e++)
                 if (engines[e].state.text == "FIRE")
@@ -523,7 +568,7 @@ namespace PlaneCrash
                     string who = engines[e].name.text;       // "ENGINE 1", or just "LEFT" on the DC-10
                     wanted.Add((who.StartsWith("ENGINE") ? who : who + " ENGINE") + " FIRE");
                 }
-            if (a.hydraulicsLost) wanted.Add("HYDRAULICS LOST: turn with Q / E, climb or sink with the throttle");
+            if (a.hydraulicsLost && !a.frame.helicopter) wanted.Add("HYDRAULICS LOST: turn with Q / E, climb or sink with the throttle");
             if (a.frame.slats && a.flapSetting > 0 && a.altitude > 5f)
             {
                 if (a.EngineGone(0)) wanted.Add("LEFT OUTBOARD SLATS RETRACTED: keep your speed up");

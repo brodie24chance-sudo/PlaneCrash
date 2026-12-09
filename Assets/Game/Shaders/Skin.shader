@@ -15,6 +15,7 @@ Shader "PlaneCrash/Skin"
         _Emission ("Emission", Float) = 0
         _BackColor ("Back colour", Color) = (0.50,0.55,0.28,1)
         _Panels ("Seams: 0 none, 1 hull, 2 wing, 3 fin", Float) = 0
+        _SeeLess ("Only half fades when seeing inside", Float) = 0
     }
 
     SubShader
@@ -32,7 +33,16 @@ Shader "PlaneCrash/Skin"
             float _Smoothness;
             float _Emission;
             float _Panels;
+            float _SeeLess;
         CBUFFER_END
+
+        float _SeeInside;     // set for every material at once: leave out most pixels
+        void LookThrough(float4 positionCS)
+        {
+            uint2 pixel = (uint2)positionCS.xy;
+            uint left = _SeeLess > 0.5 ? (pixel.x & 1) ^ 1 : (pixel.x | pixel.y) & 1;
+            if (_SeeInside > 0.5 && left != 0) discard;
+        }
         ENDHLSL
 
         Pass
@@ -139,6 +149,7 @@ Shader "PlaneCrash/Skin"
 
             half4 frag(Varyings i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) : SV_Target
             {
+                LookThrough(i.positionCS);
                 bool front = IS_FRONT_VFACE(face, true, false);
                 float3 viewDir = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float3 n = normalize(i.normalWS);
@@ -359,7 +370,7 @@ Shader "PlaneCrash/Skin"
             #pragma vertex vert
             #pragma fragment frag
             float4 vert(float4 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS.xyz); }
-            half frag(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            half frag(float4 positionCS : SV_POSITION) : SV_Target { LookThrough(positionCS); return positionCS.z; }
             ENDHLSL
         }
 
@@ -382,7 +393,7 @@ Shader "PlaneCrash/Skin"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            half4 frag(Varyings i) : SV_Target { LookThrough(i.positionCS); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }
