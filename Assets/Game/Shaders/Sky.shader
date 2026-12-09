@@ -18,6 +18,8 @@ Shader "PlaneCrash/Sky"
 
             float3 _SunDirection;
             float4 _ZenithColor, _HorizonColor, _SunColor;
+            float3 _MoonDirection;
+            float _Cover, _Storm, _Night, _Lightning;
 
             struct Varyings { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; };
 
@@ -72,22 +74,39 @@ Shader "PlaneCrash/Sky"
                     // heaped cloud
                     float2 uv = d.xz / (up + 0.11) * 1.35 + _Time.y * float2(0.006, 0.0025);
                     float body = Fbm(uv, 6);
-                    cover = smoothstep(0.50, 0.72, body) * saturate(up * 9.0);
+                    cover = smoothstep(0.50 - _Cover * 0.34, 0.72 - _Cover * 0.20, body) * saturate(up * 9.0);
                     float towardsSun = Fbm(uv + normalize(_SunDirection.xz + 0.0001) * 0.17, 5);
                     float lit = saturate(0.55 + (body - towardsSun) * 3.2);
                     float3 cloud = lerp(_HorizonColor.rgb * 0.62 + float3(0.05, 0.06, 0.09), float3(1.05, 0.99, 0.94) + _SunColor.rgb * 0.2, lit);
-                    cloud += _SunColor.rgb * pow(toSun, 9.0) * (1.0 - cover) * 2.2;       // silver linings
+                    cloud *= lerp(1.0, 0.05, _Night);
+                    cloud += float3(0.5, 0.58, 0.8) * _Night * 0.05 * lit;
+                    cloud = lerp(cloud, cloud * 0.30 + 0.02, _Storm);
+                    cloud += _SunColor.rgb * pow(toSun, 9.0) * (1.0 - cover) * 2.2 * (1.0 - _Cover);       // silver linings
+                    cloud += float3(0.8, 0.85, 1.0) * _Lightning * (0.4 + body);
                     // thin high streaks
                     float2 high = d.xz / (up + 0.2) * float2(0.8, 3.1) + 7.0;
-                    float wisp = smoothstep(0.52, 0.85, Fbm(high, 5)) * saturate(up * 5.0) * 0.45;
-                    sky = lerp(sky, float3(0.95, 0.95, 0.98), wisp);
+                    float wisp = smoothstep(0.52, 0.85, Fbm(high, 5)) * saturate(up * 5.0) * 0.45 * (1.0 - _Cover);
+                    sky = lerp(sky, lerp(float3(0.95, 0.95, 0.98), _HorizonColor.rgb * 1.2, _Night), wisp);
                     cloud = lerp(cloud, sky, saturate(1.0 - up * 5.0));                    // lost in the distance
                     sky = lerp(sky, cloud, cover);
                 }
                 else sky = lerp(_HorizonColor.rgb, _HorizonColor.rgb * 0.45, saturate(-up * 4.0));
 
-                float disc = smoothstep(0.99975, 0.99990, toSun) * 22.0 + pow(toSun, 900.0) * 2.0;
-                sky += _SunColor.rgb * disc * (1.0 - cover * 0.93) * step(0.0, up);
+                // stars and the moon, only where the clouds leave the sky open
+                if (_Night > 0.01 && up > 0.0)
+                {
+                    float3 g = floor(d * 240.0);
+                    float h = frac(sin(dot(g, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+                    float3 centre = (g + 0.5) / 240.0;
+                    float near = 1.0 - smoothstep(0.0, 0.0034, length(d - normalize(centre)));
+                    float twinkle = 0.7 + 0.3 * sin(_Time.y * (2.0 + h * 5.0) + h * 40.0);
+                    sky += float3(0.85, 0.9, 1.0) * step(0.9965, h) * near * twinkle * 2.6 * _Night * saturate(up * 5.0) * (1.0 - cover);
+                    float m = dot(d, _MoonDirection);
+                    sky += float3(0.82, 0.88, 1.0) * (smoothstep(0.99965, 0.99985, m) * 5.0 + pow(saturate(m), 60.0) * 0.12) * _Night * (1.0 - cover * 0.9) * (1.0 - _Cover * 0.7);
+                }
+                sky += float3(0.8, 0.85, 1.0) * _Lightning * 0.25 * saturate(up + 0.3);
+                float disc = smoothstep(0.99975, 0.99990, toSun) * 22.0 + pow(max(toSun, 0.0), 900.0) * 2.0;
+                sky += _SunColor.rgb * disc * (1.0 - cover * 0.93) * (1.0 - _Cover) * step(0.0, up);
                 return half4(sky, 1);
             }
             ENDHLSL

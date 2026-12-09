@@ -26,6 +26,7 @@ Shader "PlaneCrash/Grass"
             TEXTURE2D(_GroundDetail); SAMPLER(sampler_GroundDetail);
             float4 _FirePos[8];     // position, reach
             float4 _FireColor[8];
+            float _SnowCover, _Wet;
             float _FireCount;
 
             struct Varyings
@@ -60,6 +61,7 @@ Shader "PlaneCrash/Grass"
                 albedo = GrassTint(max(albedo, 0.002), p, 1.0);
                 // dark down among the stems, pale at the tips
                 albedo *= lerp(0.62, 1.42, up) * (0.82 + i.shadeFog.x * 0.36);
+                albedo = lerp(albedo * (1.0 - _Wet * 0.3), float3(0.5, 0.53, 0.58), _SnowCover * 0.85);
 
                 float3 n = normalize(i.normalWS);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));

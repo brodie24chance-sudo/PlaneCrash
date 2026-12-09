@@ -31,6 +31,7 @@ Shader "PlaneCrash/Ground"
             TEXTURE2D(_RunwayScars); SAMPLER(sampler_RunwayScars);     // r scraped, g cracked
             float4 _ScorchSpots[48];      // x, z, radius, when
             float _ScorchCount;
+            float _Wet, _SnowCover;
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 color : COLOR; float2 uv : TEXCOORD0; };
             struct Varyings
@@ -121,8 +122,8 @@ Shader "PlaneCrash/Ground"
                     float kind = Hash(cell + 17.0);
 
                     float3 crop = kind < 0.22 ? float3(0.34, 0.43, 0.14)          // pasture
-                                : kind < 0.42 ? float3(0.68, 0.56, 0.25)          // wheat
-                                : kind < 0.50 ? float3(0.78, 0.68, 0.10)          // rape
+                                : kind < 0.42 ? float3(0.62, 0.52, 0.28)          // wheat
+                                : kind < 0.50 ? float3(0.66, 0.60, 0.22)          // rape
                                 : kind < 0.66 ? float3(0.40, 0.28, 0.18)          // ploughed
                                 : kind < 0.82 ? float3(0.20, 0.33, 0.12)          // dark crop
                                 : float3(0.50, 0.50, 0.24);                       // stubble
@@ -281,6 +282,15 @@ Shader "PlaneCrash/Ground"
                     float ember = smoothstep(0.80, 0.93, Noise(p * 2.7 + k)) * smoothstep(0.4, 0.8, Noise(p * 0.8 + _Time.y * 0.6));
                     glow += float3(2.6, 0.55, 0.05) * ember * burn * heat;
                 }
+
+                // rain darkens and glosses the ground, snow lies on whatever faces up
+                float3 up = normalize(i.normalWS);
+                float snowAmt = _SnowCover * (ax < 31.0 && az < 1530.0 ? 0.45 : 1.0) * smoothstep(0.5, 0.85, up.y) * (1.0 - churned * 0.85) * saturate(1.5 - Noise(p * 0.3) * 0.5);
+                float wetAmt = _Wet * (1.0 - snowAmt);
+                albedo *= 1.0 - wetAmt * 0.38;
+                smooth = lerp(smooth, max(smooth, ax < 31.0 && az < 1530.0 ? 0.78 : 0.32), wetAmt);
+                albedo = lerp(albedo, float3(0.62, 0.66, 0.72) * (0.9 + near.g * 0.2), snowAmt * 0.92);
+                smooth = lerp(smooth, 0.25, snowAmt);
 
                 float3 n = normalize(i.normalWS);
                 float bump = saturate(1.0 - pixel * 1.2) * (0.5 + churned * 1.3);

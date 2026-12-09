@@ -78,6 +78,14 @@ namespace PlaneCrash
                 {
                     float3 v = vel[i];
                     v.y -= Gravity * h;
+                    // in a lake or the sea: heavy drag, and a little lift
+                    float sunk = GroundField.WaterLevel - (float)pos[i].y;
+                    if (sunk > -0.3f && soil[i].x < GroundField.WaterLevel - 0.2f)
+                    {
+                        float wet = math.saturate((sunk + 0.3f) / 1.5f);
+                        v /= 1f + h * (0.5f + 0.018f * math.length(v)) * wet;
+                        v.y += 5f * h * wet;
+                    }
                     prev[i] = pos[i];
                     pos[i] += (double3)(v * h);
                 }
@@ -322,11 +330,11 @@ namespace PlaneCrash
                 if (hard) push = pen;
                 else if (impact > (wheel ? 3.5f : 2.5f) && below < GroundField.MaxDepth - 0.15f)
                 {
-                    float strength = (wheel ? 240000f : soilStrength) * (1f + below * 2.2f);   // newtons per node, firmer deeper down
+                    float strength = (wheel ? 240000f : soilStrength) * (1f + below * 2.0f);   // newtons per node, firmer deeper down
                     push = math.min(pen * 0.5f, strength * invMass[i] * h * h);
                     if (pen - push > 0.006f)
                     {
-                        ground.Press(p.x, p.z, p.y + push - n.radius - baseHeight, wheel ? 0.7f : 1.2f);
+                        ground.Press(p.x, p.z, p.y + push - n.radius - baseHeight, wheel ? 0.7f : 1.2f + math.min(math.max(impact - 10f, 0f) * 0.07f, 3f));
                         surface = baseHeight + ground.Delta(p.x, p.z);
                     }
                 }

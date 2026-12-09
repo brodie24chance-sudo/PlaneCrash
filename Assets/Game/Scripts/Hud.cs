@@ -35,7 +35,7 @@ namespace PlaneCrash
         Label powerName, rotorText, menuTitle, menuStatus;
         Horizon horizon;
         HeadingTape compass;
-        Button selectButton, freezeButton, slowButton;
+        Button selectButton, freezeButton, slowButton, weatherButton, clockButton, cycleButton;
         readonly List<EngineColumn> engines = new List<EngineColumn>();
         readonly List<Label> lamps = new List<Label>();
         readonly List<Label> notches = new List<Label>();
@@ -512,6 +512,28 @@ namespace PlaneCrash
             slowButton.Pad(10f, 5f);
             slowButton.style.fontSize = 12f;
 
+            var world = Ui.Box(settingsBox, true);
+            world.style.marginTop = 12f;
+            Ui.Caption(world, "Weather").style.width = 110f;
+            weatherButton = Ui.Press(world, "Clear", () => game.Sky.NextWeather());
+            weatherButton.style.width = 110f;
+            weatherButton.Pad(10f, 5f);
+            weatherButton.style.fontSize = 12f;
+            var clock = Ui.Box(settingsBox, true);
+            clock.style.marginTop = 12f;
+            Ui.Caption(clock, "Time of day").style.width = 110f;
+            clockButton = Ui.Press(clock, "15:30", () => game.Sky.NextTime());
+            clockButton.style.width = 110f;
+            clockButton.Pad(10f, 5f);
+            clockButton.style.fontSize = 12f;
+            var cycle = Ui.Box(settingsBox, true);
+            cycle.style.marginTop = 12f;
+            Ui.Caption(cycle, "Clock runs").style.width = 110f;
+            cycleButton = Ui.Press(cycle, "Off", () => game.Sky.Cycle = !game.Sky.Cycle);
+            cycleButton.style.width = 110f;
+            cycleButton.Pad(10f, 5f);
+            cycleButton.style.fontSize = 12f;
+
             Ui.MenuItem(column, "Quit to desktop", () => game.Quit(), null, true);
             menu.Show(false);
         }
@@ -640,6 +662,10 @@ namespace PlaneCrash
                 : a.brokenCount > 60 && a.airspeed < 8f ? "PRESS R FOR A NEW AIRCRAFT" : "";
             notice.Show(notice.text.Length > 0);
 
+            weatherButton.text = game.Sky.Now.ToString();
+            int hh = (int)game.Sky.Hour, mm = (int)((game.Sky.Hour - hh) * 60f);
+            clockButton.text = hh.ToString("00") + ":" + mm.ToString("00");
+            cycleButton.text = game.Sky.Cycle ? "On" : "Off";
             slowButton.text = game.SlowMotion ? "On" : "Off";
             slowButton.style.color = game.SlowMotion ? Ui.Accent : Ui.Ink;
             freezeButton.text = "Freeze time: " + (game.Frozen ? "on" : "off");

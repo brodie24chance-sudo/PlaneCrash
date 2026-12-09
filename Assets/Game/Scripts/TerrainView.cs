@@ -19,6 +19,7 @@ namespace PlaneCrash
         public NativeArray<float3> vertex, normal;
         public NativeArray<Color32> colour;
         public NativeArray<float2> land;        // how wooded, how farmed
+        public NativeArray<float> depth;        // how far under the water each point is, negative on dry land
 
         public void Execute()
         {
@@ -40,6 +41,7 @@ namespace PlaneCrash
                     float2 world = corner + new float2(x, z) * step;
                     int i = z * side + x;
                     vertex[i] = new float3(x * step, height[h], z * step);
+                    depth[i] = GroundField.WaterLevel - height[h];
                     normal[i] = n;
                     float dug = ground.Delta(world.x, world.y);
                     colour[i] = Paint(world, height[h], n.y, dug);
@@ -84,11 +86,12 @@ namespace PlaneCrash
             float churned = Churned(dug);
             bool airfield = math.abs(p.x) < 250f && math.abs(p.y) < 1900f;
             if (airfield) return 0f;
+            float dry = math.saturate((height - GroundField.WaterLevel - 2f) / 2f);
             float trees = noise.snoise(p / 340f + 2.7f) + noise.snoise(p / 90f) * 0.35f;
-            float wood = math.smoothstep(0.12f, 0.3f, trees) * math.saturate((270f - height) / 30f) * math.saturate((up - 0.82f) * 9f);
+            float wood = dry * math.smoothstep(0.12f, 0.3f, trees) * math.saturate((270f - height) / 30f) * math.saturate((up - 0.82f) * 9f);
             float farm = (1f - wood) * math.saturate((up - 0.965f) * 70f) * math.saturate((150f - height) / 40f)
                          * math.smoothstep(-0.25f, 0.05f, noise.snoise(p / 1700f + 31f)) * (1f - math.smoothstep(0.02f, 0.12f, trees));
-            return new float2(wood, farm) * (1f - churned);
+            return new float2(wood, farm * dry) * (1f - churned);
         }
 
         internal static Color32 Paint(float2 p, float height, float up, float dug)
@@ -107,6 +110,11 @@ namespace PlaneCrash
             c = math.lerp(c, new float3(0.37f, 0.34f, 0.31f) * (1f + fine * 0.12f), rock);
             float snow = math.saturate((height - 520f + broad * 90f) / 70f) * math.saturate((up - 0.6f) * 5f);
             c = math.lerp(c, new float3(0.90f, 0.92f, 0.96f), snow);
+
+            // sand along the water's edge, silt on the bed
+            float shore = math.saturate(1f - math.abs(height - (GroundField.WaterLevel + 0.7f)) / 3.4f) * math.saturate(up * 2.5f - 1.3f);
+            c = math.lerp(c, new float3(0.62f, 0.56f, 0.42f) * (1f + fine * 0.1f), shore * 0.9f);
+            c = math.lerp(c, new float3(0.27f, 0.25f, 0.19f), math.saturate((GroundField.WaterLevel + 0.4f - height) / 1.2f));
 
             // churned earth wherever something has dug in or heaped it up
             float churned = Churned(dug);
@@ -129,8 +137,8 @@ namespace PlaneCrash
 
         class Chunk
         {
-            public GameObject go;
-            public Mesh mesh;
+            public GameObject go, waterGo;
+            public Mesh mesh, waterMesh;
             public int cells, version;
             public bool wanted;
         }
@@ -143,7 +151,7 @@ namespace PlaneCrash
 
         readonly GroundField ground;
         readonly GameObject root;
-        readonly Material material;
+        readonly Material material, water;
         readonly Dictionary<long, Chunk> chunks = new Dictionary<long, Chunk>();
         readonly List<(int level, int x, int z)> wanted = new List<(int, int, int)>();
         readonly List<Build> building = new List<Build>();
@@ -155,6 +163,7 @@ namespace PlaneCrash
             this.ground = ground;
             root = new GameObject("Ground");
             material = new Material(Shader.Find("PlaneCrash/Ground"));
+            water = new Material(Shader.Find("PlaneCrash/Water"));
             SurfaceTextures.Bind();
         }
 
@@ -245,7 +254,8 @@ namespace PlaneCrash
                     vertex = new NativeArray<float3>(count, Allocator.TempJob),
                     normal = new NativeArray<float3>(count, Allocator.TempJob),
                     colour = new NativeArray<Color32>(count, Allocator.TempJob),
-                    land = new NativeArray<float2>(count, Allocator.TempJob)
+                    land = new NativeArray<float2>(count, Allocator.TempJob),
+                    depth = new NativeArray<float>(count, Allocator.TempJob)
                 };
                 building.Add(new Build { chunk = chunk, job = job });
                 handles.Add(job.Schedule());
@@ -263,6 +273,8 @@ namespace PlaneCrash
                 mesh.SetColors(b.job.colour);
                 mesh.SetUVs(0, b.job.land);
                 mesh.SetTriangles(Indices(b.job.cells), 0);
+                Flood(b.chunk, b.job);
+                b.job.depth.Dispose();
                 b.job.vertex.Dispose();
                 b.job.normal.Dispose();
                 b.job.colour.Dispose();
@@ -275,9 +287,59 @@ namespace PlaneCrash
             foreach (long key in stale)
             {
                 UnityEngine.Object.Destroy(chunks[key].mesh);
+                if (chunks[key].waterMesh != null) UnityEngine.Object.Destroy(chunks[key].waterMesh);
                 UnityEngine.Object.Destroy(chunks[key].go);
                 chunks.Remove(key);
             }
+        }
+
+        readonly List<Vector3> flatVertex = new List<Vector3>();
+        readonly List<Vector2> flatDepth = new List<Vector2>();
+        readonly List<int> flatIndex = new List<int>();
+
+        /// <summary>The water over this chunk: a flat sheet just over the cells that reach below the surface.</summary>
+        void Flood(Chunk chunk, ChunkJob job)
+        {
+            int side = job.cells + 1;
+            flatIndex.Clear();
+            for (int z = 0; z < job.cells; z++)
+                for (int x = 0; x < job.cells; x++)
+                {
+                    int a = z * side + x;
+                    if (job.depth[a] <= 0f && job.depth[a + 1] <= 0f && job.depth[a + side] <= 0f && job.depth[a + side + 1] <= 0f) continue;
+                    flatIndex.Add(a); flatIndex.Add(a + side); flatIndex.Add(a + side + 1);
+                    flatIndex.Add(a); flatIndex.Add(a + side + 1); flatIndex.Add(a + 1);
+                }
+            if (flatIndex.Count == 0)
+            {
+                if (chunk.waterGo != null) chunk.waterGo.SetActive(false);
+                return;
+            }
+            if (chunk.waterGo == null)
+            {
+                chunk.waterGo = new GameObject("water");
+                chunk.waterGo.transform.SetParent(chunk.go.transform, false);
+                chunk.waterMesh = new Mesh { indexFormat = IndexFormat.UInt32 };
+                chunk.waterGo.AddComponent<MeshFilter>().sharedMesh = chunk.waterMesh;
+                var renderer = chunk.waterGo.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = water;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+            }
+            flatVertex.Clear();
+            flatDepth.Clear();
+            for (int i = 0; i < side * side; i++)
+            {
+                float3 v = job.vertex[i];
+                flatVertex.Add(new Vector3(v.x, GroundField.WaterLevel, v.z));
+                flatDepth.Add(new Vector2(job.depth[i], 0f));
+            }
+            var mesh = chunk.waterMesh;
+            mesh.Clear();
+            mesh.SetVertices(flatVertex);
+            mesh.SetUVs(0, flatDepth);
+            mesh.SetTriangles(flatIndex, 0);
+            mesh.bounds = new Bounds(new Vector3(job.size * 0.5f, GroundField.WaterLevel, job.size * 0.5f), new Vector3(job.size, 2f, job.size));
+            chunk.waterGo.SetActive(true);
         }
 
         int[] Indices(int cells)
@@ -308,9 +370,11 @@ namespace PlaneCrash
             foreach (var c in chunks.Values)
             {
                 UnityEngine.Object.Destroy(c.mesh);
+                if (c.waterMesh != null) UnityEngine.Object.Destroy(c.waterMesh);
                 UnityEngine.Object.Destroy(c.go);
             }
             chunks.Clear();
+            UnityEngine.Object.Destroy(water);
             UnityEngine.Object.Destroy(material);
             UnityEngine.Object.Destroy(root);
         }

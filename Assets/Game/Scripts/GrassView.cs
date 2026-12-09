@@ -14,8 +14,8 @@ namespace PlaneCrash
     [BurstCompile]
     struct GrassJob : IJob
     {
-        public const float Tile = 16f, Step = 0.6f;
-        public const int Across = 27;              // tufts along a side of a patch: Tile / Step, rounded up
+        public const float Tile = 16f, Step = 0.46f;
+        public const int Across = 35;              // tufts along a side of a patch: Tile / Step, rounded up
         public const int Blades = 5;
         public const int Most = Across * Across * Blades * 3;
         const int Grid = 8;                        // heights and colours are taken every 2 m, as the ground mesh does
@@ -46,7 +46,7 @@ namespace PlaneCrash
                     height[k] = h;
                     under[k] = ChunkJob.Paint(p, h, n.y, 0f);
                     float2 use = ChunkJob.Use(p, h, n.y, 0f);          // wooded, farmed
-                    lawn[k] = math.saturate(1f - (use.x + use.y) * 2.2f) * math.saturate((n.y - 0.86f) * 20f) * math.saturate((300f - h) / 30f);
+                    lawn[k] = math.saturate(1f - (use.x + use.y) * 2.2f) * math.saturate((n.y - 0.86f) * 20f) * math.saturate((300f - h) / 30f) * math.saturate((h - GroundField.WaterLevel - 1.2f) / 1.5f);
                 }
 
             var random = new Unity.Mathematics.Random(math.hash(tile) | 1u);
@@ -74,7 +74,7 @@ namespace PlaneCrash
                     var base_ = new float3(local.x, y, local.y);
                     bool mown = math.abs(p.x) < 150f && math.abs(p.y) < 1700f;
                     float clump = noise.snoise(p / 7f) * 0.5f + 0.5f;
-                    float size = mown ? math.lerp(0.07f, 0.15f, tall * clump) : math.lerp(0.1f, 0.42f, tall * tall * 0.5f + clump * clump * 0.5f);
+                    float size = mown ? math.lerp(0.07f, 0.15f, tall * clump) : math.lerp(0.12f, 0.62f, tall * tall * 0.5f + clump * clump * 0.5f);
 
                     Color32 tint = under[k + (f.x > 0.5f ? 1 : 0) + (f.y > 0.5f ? Grid + 1 : 0)];
                     float3 up = math.normalize(new float3(height[k] - height[k + 1], step, height[k] - height[k + Grid + 1]));

@@ -60,6 +60,8 @@ Shader "PlaneCrash/Foliage"
                 return o;
             }
 
+            float _SnowCover;
+
             half4 frag(Varyings i) : SV_Target
             {
                 float leaf = i.color.a;
@@ -75,6 +77,7 @@ Shader "PlaneCrash/Foliage"
                 float pixel = length(fwidth(i.positionWS));
                 float speckle = GNoise(p.xz + p.y * 1.7) * 0.6 + GNoise(p.xy * 2.3 - p.z) * 0.4;
                 albedo *= 1.0 + (speckle - 0.5) * lerp(0.5, 1.5, leaf) * saturate(1.3 - pixel * 2.5);
+                albedo = lerp(albedo, float3(0.45, 0.48, 0.52), _SnowCover * 0.4 * leaf);
 
                 float3 n = normalize(i.normalWS);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));

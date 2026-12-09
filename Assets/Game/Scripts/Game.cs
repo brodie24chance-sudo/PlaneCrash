@@ -45,6 +45,8 @@ namespace PlaneCrash
         Vector2 pressAt;
 
         Atmosphere atmosphere;
+        Night night;
+        Rocks rocks;
         Scorch scorch;
         GrassView grass;
 
@@ -60,6 +62,7 @@ namespace PlaneCrash
         public Dummies Dummies => dummies;
         public PlaneView View => plane;
         public Effects Effects => effects;
+        public Atmosphere Sky => atmosphere;
         public bool SlowMotion { get => slowMotion; set => slowMotion = value; }
         public bool Frozen { get => paused; set => paused = value; }
 
@@ -73,6 +76,7 @@ namespace PlaneCrash
             terrain = new TerrainView(ground);
             forest = new Forest();
             scenery = new Scenery(forest);
+            rocks = new Rocks();
             runwayScars = new RunwayScars();
             sound = new Sound(gameObject);
             scorch = new Scorch();
@@ -99,6 +103,7 @@ namespace PlaneCrash
             eye.fieldOfView = 58f;
             eye.gameObject.AddComponent<AudioListener>();
             atmosphere = new Atmosphere(eye);
+            night = new Night();
         }
         void Spawn() => Spawn(startAt);
 
@@ -191,6 +196,8 @@ namespace PlaneCrash
                 if (keys.vKey.wasPressedThisFrame) aircraft.flapSetting = Mathf.Max(aircraft.flapSetting - 1, 0);
                 if (keys.cKey.wasPressedThisFrame) NextView();
                 if (keys.tKey.wasPressedThisFrame) slowMotion = !slowMotion;
+                if (keys.yKey.wasPressedThisFrame) atmosphere.NextWeather();
+                if (keys.uKey.wasPressedThisFrame) atmosphere.NextTime();
                 if (keys.pKey.wasPressedThisFrame) paused = !paused;
                 if (keys.bKey.wasPressedThisFrame) BreakUp();
                 if (keys.kKey.wasPressedThisFrame) RipEngine();
@@ -236,7 +243,7 @@ namespace PlaneCrash
             foreach (var boom in effects.booms)
             {
                 float away = Vector3.Distance(eye.transform.position, boom.at);
-                sound.Blast(away, boom.size, boom.at.y - GroundField.BaseHeight(boom.at.x, boom.at.z) < 15f, boom.sound);
+                sound.Blast(boom.at, away, boom.size, boom.at.y - GroundField.BaseHeight(boom.at.x, boom.at.z) < 15f, boom.sound);
                 atmosphere.Kick(boom.size * 75f / (away + 45f));
             }
             effects.booms.Clear();
@@ -249,12 +256,18 @@ namespace PlaneCrash
             Pointing();
             terrain.Update(eye.transform.position);
             scenery.Draw(eye.transform.position);
+            rocks.Draw(eye.transform.position);
             grass.Draw(eye.transform.position);
             effects.Draw();
             dummyView.Draw(dummies, eye.transform.position);
             Vector3 ear = eye.transform.position;
-            sound.Update(aircraft, effects.Roar(ear), effects.Hiss(ear), ear, timeScale, Time.deltaTime);
+            float roar = effects.Roar(ear, out Vector3 flameAt);
+            float hiss = effects.Hiss(ear, out Vector3 fuelAt);
+            sound.Update(aircraft, roar, flameAt, hiss, fuelAt, ear, timeScale, Time.deltaTime);
             atmosphere.Update(aircraft.centre, Time.deltaTime);
+            night.Update(aircraft, atmosphere.Night);
+            sound.Weather(atmosphere.Rain, Time.deltaTime);
+            if (atmosphere.ThunderIn >= 0f && (atmosphere.ThunderIn -= Time.deltaTime) < 0f) { atmosphere.ThunderIn = -1f; sound.Thunder(ear); }
         }
 
         /// <summary>Swaps to the next aircraft, starting where the last flight started.</summary>
@@ -581,6 +594,8 @@ namespace PlaneCrash
             grass?.Dispose();
             sound?.Dispose();
             atmosphere?.Dispose();
+            night?.Dispose();
+            rocks?.Dispose();
             if (eye != null) Destroy(eye.gameObject);
             ground.Dispose();
             plane = null;

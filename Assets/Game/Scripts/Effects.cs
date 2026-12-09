@@ -617,6 +617,7 @@ namespace PlaneCrash
 
             volumes.Begin();
             Impacts();
+            Splashes();
             Furrows(dt);
             Breakage(flakes);
             Engines(dt);
@@ -1166,25 +1167,39 @@ namespace PlaneCrash
             Shader.SetGlobalFloat("_FireCount", shown);
         }
 
-        /// <summary>How loud the roar of the fires is from a given spot.</summary>
-        public float Roar(Vector3 listener)
+        /// <summary>
+        /// How loud the roar of the fires is from a given spot, 0 to 1, and where it comes from (among the flames,
+        /// weighted to the loudest). Fire carries only so far: out of earshot it is nothing.
+        /// </summary>
+        public float Roar(Vector3 listener, out Vector3 at)
         {
             float total = 0f;
+            Vector3 weighted = Vector3.zero;
             foreach (Fire fire in fires)
             {
                 if (fire.time <= 0f || fire.age <= 0f) continue;
-                Vector3 at = fire.node >= 0 ? At(fire.node) : fire.at;
-                total += Mathf.Clamp01(fire.time / 10f) * fire.size * 0.2f / (1f + Vector3.Distance(at, listener) / 40f);
+                Vector3 spot = fire.node >= 0 ? At(fire.node) : fire.at;
+                float heard = Mathf.Clamp01(fire.time / 10f) * fire.size * 0.5f * Sound.Fall(Vector3.Distance(spot, listener), 12f, 60f + fire.size * 40f);
+                total += heard;
+                weighted += spot * heard;
             }
+            at = total > 0f ? weighted / total : listener;
             return Mathf.Clamp01(total);
         }
 
-        /// <summary>How much fuel can be heard pouring out, 0 to 1.</summary>
-        public float Hiss(Vector3 listener)
+        /// <summary>How much fuel can be heard pouring out, 0 to 1, and from where.</summary>
+        public float Hiss(Vector3 listener, out Vector3 at)
         {
             float total = 0f;
+            Vector3 weighted = Vector3.zero;
             foreach (Leak leak in leaks)
-                total += Mathf.Clamp01(leak.time * 0.25f) * leak.size * 0.7f / (1f + Vector3.Distance(At(leak.node), listener) / 30f);
+            {
+                Vector3 spot = At(leak.node);
+                float heard = Mathf.Clamp01(leak.time * 0.25f) * leak.size * 0.9f * Sound.Fall(Vector3.Distance(spot, listener), 5f, 70f);
+                total += heard;
+                weighted += spot * heard;
+            }
+            at = total > 0f ? weighted / total : listener;
             return Mathf.Clamp01(total);
         }
 

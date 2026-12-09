@@ -17,7 +17,9 @@ namespace PlaneCrash
         public const int MaxTiles = 192;
         public const float RunwayHalfWidth = 24f;
         public const float RunwayHalfLength = 1500f;
-        public const float MaxDepth = 2.6f;
+        public const float MaxDepth = 11f;
+        /// <summary>Lakes and the sea stand at this height; anywhere the land is lower is under water.</summary>
+        public const float WaterLevel = -8f;
 
         public NativeArray<int> index;               // tile grid -> slot, -1 when untouched
         public NativeArray<float> delta;             // height change per slot
@@ -143,7 +145,7 @@ namespace PlaneCrash
                     float target;
                     bool dig = d < radius;
                     if (dig) target = depth * (1f - (d * d) / (radius * radius));
-                    else target = math.min(-depth * 0.22f, 0.4f) * math.sin(math.PI * (d - radius) / (outer - radius));
+                    else target = math.min(-depth * 0.22f, 1.4f) * math.sin(math.PI * (d - radius) / (outer - radius));
 
                     Put(gx, gz, target, dig ? Spoil.Dug : Spoil.Rim);
                 }
