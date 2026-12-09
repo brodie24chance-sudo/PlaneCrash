@@ -18,6 +18,11 @@ namespace PlaneCrash
         PlaneType type = PlaneType.Airliner;
 
         const float SpawnHeight = 520f, SpawnZ = -4200f, CruiseSpeed = 130f, HeliZ = -1250f;
+        // lined up at the south end of the runway, nose north; the approach is a 3 degree slope to a point 300 m in
+        const float RunwayZ = -1400f, ApproachZ = -4600f, TouchdownZ = -1200f, ApproachSpeed = 76f;
+
+        StartAt startAt = StartAt.Runway;
+        float lobbyYaw = 150f;
 
         GroundField ground;
         Aircraft aircraft;
@@ -48,6 +53,10 @@ namespace PlaneCrash
         bool seeInside;
 
         public Aircraft Aircraft => aircraft;
+        public GroundField Ground => ground;
+        public Camera Eye => eye;
+        /// <summary>For the picture taking: the camera is left where it is put.</summary>
+        public bool HoldCamera { get; set; }
         public Dummies Dummies => dummies;
         public PlaneView View => plane;
         public Effects Effects => effects;
@@ -70,8 +79,10 @@ namespace PlaneCrash
             grass = new GrassView(ground, scorch);
             dummyView = new DummyView();
             Shader.SetGlobalFloat("_SeeInside", seeInside ? 1f : 0f);
-            Spawn();
+            Spawn(StartAt.Runway);
             hud = new Hud(this);
+            hud.OpenLobby(type, startAt);
+            ShotTour.StartIfAsked(this, hud);
             var shine = Shader.Find("PlaneCrash/Highlight");
             chosenGlow = new Material(shine);
             chosenGlow.SetColor("_Color", new Color(1f, 0.5f, 0f, 0.8f));
@@ -89,19 +100,44 @@ namespace PlaneCrash
             eye.gameObject.AddComponent<AudioListener>();
             atmosphere = new Atmosphere(eye);
         }
-        void Spawn()
+        void Spawn() => Spawn(startAt);
+
+        void Spawn(StartAt at)
         {
             plane?.Dispose();
             effects?.Dispose();
             dummies?.Dispose();
             aircraft?.Dispose();
-            float height = Mathf.Max(SpawnHeight, GroundField.BaseHeight(0, SpawnZ) + 350f);
             Aircraft.NextType = type;
             float nose = Airframe.StartPitch(type);
-            // the helicopter starts sitting on the runway, rotor turning, ready to lift off
-            aircraft = type == PlaneType.Helicopter
-                ? new Aircraft(ground, new float3(0, GroundField.BaseHeight(0, HeliZ) + 0.02f, HeliZ), 0f, 0f)
-                : new Aircraft(ground, new float3(0, height, SpawnZ), CruiseSpeed, nose);
+            if (type == PlaneType.Helicopter)
+            {
+                // on the runway with the rotor turning, or hovering: low near the threshold, or high
+                float z = at == StartAt.Runway ? HeliZ : -1900f;
+                float lift = at == StartAt.Runway ? 0.02f : at == StartAt.Approach ? 45f : 220f;
+                aircraft = new Aircraft(ground, new float3(0, GroundField.BaseHeight(0, z) + lift, z), 0f, 0f);
+            }
+            else if (at == StartAt.Runway)
+            {
+                // standing still at the end of the runway: engines at idle, take-off flap, brakes held
+                aircraft = new Aircraft(ground, new float3(0, GroundField.BaseHeight(0, RunwayZ) + 0.02f, RunwayZ), 0f, 0f, true);
+                aircraft.throttle = 0f;
+                for (int e = 0; e < aircraft.spool.Length; e++) aircraft.spool[e] = 0f;
+                aircraft.flapSetting = 1;
+                aircraft.flaps = 1f / 3f;
+            }
+            else if (at == StartAt.Approach)
+            {
+                float height = GroundField.BaseHeight(0, TouchdownZ) + (TouchdownZ - ApproachZ) * Mathf.Tan(3f * Mathf.Deg2Rad);
+                aircraft = new Aircraft(ground, new float3(0, height, ApproachZ), ApproachSpeed, nose + 1.5f, true);
+                aircraft.flapSetting = 2;
+                aircraft.flaps = 2f / 3f;
+            }
+            else
+            {
+                float height = Mathf.Max(SpawnHeight, GroundField.BaseHeight(0, SpawnZ) + 350f);
+                aircraft = new Aircraft(ground, new float3(0, height, SpawnZ), CruiseSpeed, nose);
+            }
             aircraft.forest = forest;
             plane = new PlaneView(aircraft);
             dummies = new Dummies(aircraft, ground);
@@ -122,6 +158,12 @@ namespace PlaneCrash
             var pad = Gamepad.current;
             var input = new PilotInput();
 
+            if (hud.LobbyOpen)
+            {
+                LobbyInput(keys, pad, ref input);
+                keys = null;            // nothing else flies the aircraft while the menu is up
+                pad = null;
+            }
             if (keys != null)
             {
                 if (keys.escapeKey.wasPressedThisFrame) hud.Back();
@@ -203,7 +245,7 @@ namespace PlaneCrash
 
         void LateUpdate()
         {
-            CameraRig();
+            if (!HoldCamera) CameraRig();
             Pointing();
             terrain.Update(eye.transform.position);
             scenery.Draw(eye.transform.position);
@@ -215,7 +257,7 @@ namespace PlaneCrash
             atmosphere.Update(aircraft.centre, Time.deltaTime);
         }
 
-        /// <summary>Swaps to the other aircraft, fresh and in the air.</summary>
+        /// <summary>Swaps to the next aircraft, starting where the last flight started.</summary>
         public void NextPlane()
         {
             type = Airframe.Next(type);
@@ -223,6 +265,57 @@ namespace PlaneCrash
         }
 
         public void Restart() => Spawn();
+
+        /// <summary>The start menu: arrows choose, Enter flies. The aircraft on show sits on its brakes.</summary>
+        void LobbyInput(Keyboard keys, Gamepad pad, ref PilotInput input)
+        {
+            input.brake = true;
+            input.throttle = -1f;
+            var lobby = hud.Lobby;
+            if (keys != null)
+            {
+                if (keys.leftArrowKey.wasPressedThisFrame || keys.aKey.wasPressedThisFrame) lobby.Step(-1);
+                if (keys.rightArrowKey.wasPressedThisFrame || keys.dKey.wasPressedThisFrame) lobby.Step(1);
+                if (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame || keys.spaceKey.wasPressedThisFrame) lobby.Go();
+            }
+            if (pad != null)
+            {
+                if (pad.dpad.left.wasPressedThisFrame) lobby.Step(-1);
+                if (pad.dpad.right.wasPressedThisFrame) lobby.Step(1);
+                if (pad.buttonSouth.wasPressedThisFrame || pad.startButton.wasPressedThisFrame) lobby.Go();
+            }
+        }
+
+        /// <summary>Shows another aircraft on the runway behind the start menu.</summary>
+        public void Preview(PlaneType chosen)
+        {
+            type = chosen;
+            Spawn(StartAt.Runway);
+        }
+
+        /// <summary>Leaves the start menu. A runway start keeps the aircraft already sitting there.</summary>
+        public void Fly(StartAt at)
+        {
+            startAt = at;
+            if (at != StartAt.Runway || aircraft.brokenCount > 0 || aircraft.frame.type != type) Spawn(at);
+            hud.CloseLobby();
+            view = CameraView.Chase;
+            orbitYaw = at == StartAt.Runway ? 22f : 28f;
+            orbitPitch = at == StartAt.Runway ? 8f : 11f;
+        }
+
+        /// <summary>Back to the start menu, to pick another aircraft.</summary>
+        public void OpenLobby()
+        {
+            Spawn(StartAt.Runway);
+            hud.OpenLobby(type, startAt);
+        }
+
+        /// <summary>For the editor tools: straight into the air with no menu.</summary>
+        public void SkipLobby()
+        {
+            if (hud.LobbyOpen) Fly(StartAt.Cruise);
+        }
 
         /// <summary>Turns the aircraft's skin see-through, to watch the dummies in their seats.</summary>
         public void SeeInside()
@@ -256,7 +349,7 @@ namespace PlaneCrash
         {
             hover = -1;
             var mouse = Mouse.current;
-            if (mouse != null && hud.Selecting && !hud.MenuOpen)
+            if (mouse != null && hud.Selecting && !hud.MenuOpen && !hud.LobbyOpen)
             {
                 Vector2 at = mouse.position.ReadValue();
                 bool free = !hud.Over(at);
@@ -270,7 +363,7 @@ namespace PlaneCrash
                     if ((at - pressAt).magnitude < 6f) hud.Choose(key, rest);
                 }
             }
-            if (!hud.FailuresOpen) return;
+            if (!hud.FailuresOpen || hud.LobbyOpen) return;
             plane.Highlight(hud.Selected, chosenGlow, eye, 0);
             if (hover != hud.Selected) plane.Highlight(hover, hoverGlow, eye, 1);
         }
@@ -357,6 +450,11 @@ namespace PlaneCrash
         void CameraRig()
         {
             var mouse = Mouse.current;
+            if (hud.LobbyOpen)
+            {
+                LobbyCamera(mouse);
+                return;
+            }
             if (mouse != null && !hud.MenuOpen)
             {
                 bool over = hud.Over(mouse.position.ReadValue());
@@ -436,6 +534,33 @@ namespace PlaneCrash
             if (shake > 0.01f) position += Random.insideUnitSphere * shake * shake * 0.9f;
             eye.transform.SetPositionAndRotation(position, rotation);
             eye.fieldOfView = Mathf.Lerp(eye.fieldOfView, fov, 1f - Mathf.Exp(-real * 8f));
+        }
+
+        /// <summary>
+        /// Behind the start menu the camera circles the aircraft slowly, low and wide, with the aircraft set to the
+        /// right of the frame so the menu on the left does not cover it. Dragging turns it faster.
+        /// </summary>
+        void LobbyCamera(Mouse mouse)
+        {
+            float real = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            lobbyYaw += real * 4f;
+            if (mouse != null)
+            {
+                bool over = hud.Over(mouse.position.ReadValue());
+                if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame) dragging = !over;
+                if (dragging && (mouse.leftButton.isPressed || mouse.rightButton.isPressed)) lobbyYaw += mouse.delta.ReadValue().x * 0.25f;
+            }
+            Vector3 centre = aircraft.centre;
+            bool heli = aircraft.frame.helicopter;
+            float distance = aircraft.frame.chaseDistance * (heli ? 1.15f : 0.95f);
+            Quaternion orbit = Quaternion.Euler(heli ? 10f : 7f, lobbyYaw, 0f);
+            Vector3 position = centre + orbit * new Vector3(0f, 0f, -distance);
+            float floor = GroundField.BaseHeight(position.x, position.z) + 1.5f;
+            position.y = Mathf.Max(position.y, floor);
+            Quaternion look = Quaternion.LookRotation(centre - position);
+            Vector3 aim = centre - look * Vector3.right * distance * 0.2f + Vector3.up * distance * 0.03f;
+            eye.transform.SetPositionAndRotation(position, Quaternion.LookRotation(aim - position));
+            eye.fieldOfView = Mathf.Lerp(eye.fieldOfView, 44f, 1f - Mathf.Exp(-real * 4f));
         }
 
         void OnDisable()

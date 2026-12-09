@@ -80,3 +80,25 @@ picture. Two rear-mounted engines and a T-tail, which no plane in the game had.
   Airliner slat failures are visual only.
 - A wing break at 240 kt now takes just that wing; above about 300 kt more still comes apart.
 - 2x screenshots (ScreenCapture superSize) drop the part highlight; use 1x.
+
+## Revamp (asked 2026-12-08, branch feature/revamp)
+
+The user's issues: N was the only way to change plane (cycling), you start mid-flight, and the UI looked primitive.
+
+- [x] Start menu (`Lobby.cs`): aircraft cards with pictures, details and comparison bars, start position
+      (Runway / Final approach / In flight), volume, Fly. The chosen aircraft waits on the runway behind it.
+      - Pictures are photographs of each aircraft on the runway in `Resources/UI/Planes`. Retake them after a model
+        change: launch a build with `-portraits <folder>` and copy the PNGs in. (An off-screen camera rendering
+        live came out black in the built player, so this is done once instead.)
+      - Arrows / A D choose, Enter flies; gamepad d-pad and A.
+      - Pause menu "Change aircraft" goes back to it. N still cycles, R restarts at the chosen start position.
+- [x] Runway start: standing at the south end (z -1400), idle, take-off flap, brakes held in the menu.
+      Final approach: 3 degree slope, gear down, flap 2, 76 m/s.
+- [x] New look (`Ui.cs`, `Hud.cs`): Inter and Roboto Mono (copied from the Unity install, licences beside them),
+      frosted panels with soft shadows, artificial horizon, heading tape, redrawn engine dials, master-warning bars,
+      full-screen pause menu.
+- `ShotTour.cs`: launch a build with `-shots <folder>` to photograph each screen and log each approach start.
+- Fixed: `PlaneCrash/Glass` and `PlaneCrash/Blur` were not in Always Included Shaders, so the helicopter failed to
+  build in a built game. Both added.
+- Tested in a built player at 1600x900: every aircraft from every start, no exceptions. Hands off on the approach
+  the attitude hold flattens out and climbs back after about 12 s; the player is expected to fly it down.
