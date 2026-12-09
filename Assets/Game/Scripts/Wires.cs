@@ -8,14 +8,16 @@ namespace PlaneCrash
     /// <summary>Cable bundles that spill out where the airframe tears, hanging and flapping in the airflow.</summary>
     public class Wires : IDisposable
     {
-        const int Points = 9, Most = 120;
+        const int Points = 12, Most = 120, Sides = 5;
 
         class Wire
         {
             public int a, b;                 // anchored between two nodes
             public float t, segment, phase, floor, still;
             public Vector3[] p = new Vector3[Points], old = new Vector3[Points];
-            public LineRenderer line;
+            public Mesh mesh;
+            public float radius;
+            public Vector3[] ring = new Vector3[Sides];
         }
 
         readonly Aircraft aircraft;
@@ -31,7 +33,7 @@ namespace PlaneCrash
             this.aircraft = aircraft;
             this.parent = parent;
             spawned = new bool[aircraft.frame.joints.Count];
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
             var colours = new[]
             {
                 new Color(0.06f, 0.06f, 0.07f), new Color(0.55f, 0.09f, 0.07f), new Color(0.75f, 0.6f, 0.08f),
@@ -42,6 +44,7 @@ namespace PlaneCrash
             {
                 materials[i] = new Material(shader);
                 materials[i].SetColor("_BaseColor", colours[i]);
+                materials[i].SetFloat("_Smoothness", 0.55f);
             }
         }
 
@@ -74,13 +77,26 @@ namespace PlaneCrash
                 }
                 var go = new GameObject("Wire");
                 go.transform.SetParent(parent, false);
-                w.line = go.AddComponent<LineRenderer>();
-                w.line.positionCount = Points;
-                w.line.useWorldSpace = true;
-                w.line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                w.mesh = new Mesh { name = "wire" };
+                w.mesh.MarkDynamic();
+                var indices = new int[(Points - 1) * Sides * 6];
+                int at6 = 0;
+                for (int k = 0; k < Points - 1; k++)
+                    for (int s = 0; s < Sides; s++)
+                    {
+                        int a0 = k * Sides + s, a1 = k * Sides + (s + 1) % Sides, b0 = a0 + Sides, b1 = a1 + Sides;
+                        indices[at6++] = a0; indices[at6++] = b0; indices[at6++] = a1;
+                        indices[at6++] = a1; indices[at6++] = b0; indices[at6++] = b1;
+                    }
+                w.mesh.vertices = new Vector3[Points * Sides];
+                w.mesh.triangles = indices;
+                go.AddComponent<MeshFilter>().sharedMesh = w.mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = materials[random.Next(materials.Length)];
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 w.floor = GroundField.BaseHeight(at.x, at.z);
-                w.line.widthMultiplier = Range(0.025f, 0.06f);
-                w.line.sharedMaterial = materials[random.Next(materials.Length)];
+                w.radius = Range(0.014f, 0.034f);
+                Build(w);
                 wires.Add(w);
             }
         }
@@ -102,6 +118,31 @@ namespace PlaneCrash
 
         Vector3 Anchor(Wire w) => (float3)(math.distancesq(aircraft.pos[w.a], aircraft.pos[w.b]) > 9.0
             ? aircraft.pos[w.a] : math.lerp(aircraft.pos[w.a], aircraft.pos[w.b], w.t));
+
+        /// <summary>Rebuilds the tube around the wire's points.</summary>
+        static void Build(Wire w)
+        {
+            var verts = new Vector3[Points * Sides];
+            Vector3 side = Vector3.up;
+            for (int k = 0; k < Points; k++)
+            {
+                Vector3 along = k == 0 ? w.p[1] - w.p[0] : k == Points - 1 ? w.p[k] - w.p[k - 1] : w.p[k + 1] - w.p[k - 1];
+                if (along.sqrMagnitude < 1e-8f) along = Vector3.forward;
+                along.Normalize();
+                if (Mathf.Abs(Vector3.Dot(along, side)) > 0.95f) side = Vector3.right;
+                Vector3 u = Vector3.Cross(along, side).normalized, v = Vector3.Cross(along, u);
+                side = v;
+                float r = w.radius * (k == Points - 1 ? 0.8f : 1f);
+                for (int s = 0; s < Sides; s++)
+                {
+                    float a = s * Mathf.PI * 2f / Sides;
+                    verts[k * Sides + s] = w.p[k] + (u * Mathf.Cos(a) + v * Mathf.Sin(a)) * r;
+                }
+            }
+            w.mesh.vertices = verts;
+            w.mesh.RecalculateNormals();
+            w.mesh.RecalculateBounds();
+        }
 
         int frameNumber;
 
@@ -142,26 +183,35 @@ namespace PlaneCrash
                 w.old[0] = w.p[0];
                 w.p[0] = anchor;
 
-                // working out from the fixed end, one pass is enough to keep the length
-                for (int k = 1; k < Points; k++)
+                // a few passes keep the length, a little stiffness keeps it from folding into a hairpin
+                for (int pass = 0; pass < 3; pass++)
                 {
-                    Vector3 d = w.p[k] - w.p[k - 1];
-                    float length = d.magnitude;
-                    if (length > w.segment) w.p[k] = w.p[k - 1] + d * (w.segment / length);
-                    float ground = w.floor + 0.03f;
-                    if (w.p[k].y < ground)
+                    for (int k = 1; k < Points; k++)
                     {
-                        w.p[k].y = ground;
-                        w.old[k] = Vector3.Lerp(w.old[k], w.p[k], 0.7f);
+                        Vector3 d = w.p[k] - w.p[k - 1];
+                        float length = d.magnitude;
+                        if (length > w.segment) w.p[k] = w.p[k - 1] + d * (w.segment / length);
+                        if (k >= 2 && pass == 0)
+                        {
+                            Vector3 straight = w.p[k - 1] + (w.p[k - 1] - w.p[k - 2]);
+                            w.p[k] = Vector3.Lerp(w.p[k], straight, 0.06f);
+                        }
+                        float ground = w.floor + w.radius;
+                        if (w.p[k].y < ground)
+                        {
+                            w.p[k].y = ground;
+                            w.old[k] = Vector3.Lerp(w.old[k], w.p[k], 0.8f);
+                        }
                     }
                 }
-                w.line.SetPositions(w.p);
+                Build(w);
             }
         }
 
         public void Dispose()
         {
             foreach (var m in materials) UnityEngine.Object.Destroy(m);
+            foreach (var w in wires) if (w.mesh != null) UnityEngine.Object.Destroy(w.mesh);
             wires.Clear();
         }
     }

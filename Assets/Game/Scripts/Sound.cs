@@ -26,7 +26,7 @@ namespace PlaneCrash
 
         readonly List<AudioSource> sources = new List<AudioSource>();
         readonly List<GameObject> emitters = new List<GameObject>();
-        readonly AudioSource engines, wind, rotor, flames, blaze, scrape, dirt, leak;    // loops
+        readonly AudioSource engines, wind, rotor, flames, blaze, scrape, dirt, leak, rain, bell;    // loops
         readonly AudioSource[] voices = new AudioSource[14];                              // one-offs take these in turn
         int nextVoice;
         // each voice keeps the pitch it was last given, dragged down with the rest in slow motion
@@ -52,7 +52,7 @@ namespace PlaneCrash
         {
             "explosion_big", "explosion_small", "crash_impact", "fire_loop", "fire_big_loop", "jet_loop", "wind_loop", "heli_rotor_loop",
             "gear_clunk", "metal_scrape_loop", "dirt_slide_loop", "metal_tear", "spar_snap", "debris_rain", "window_break",
-            "tree_hit", "tyre_touchdown", "engine_blade_failure", "engine_surge", "rotor_strike", "fuel_leak_loop"
+            "tree_hit", "tyre_touchdown", "engine_blade_failure", "engine_surge", "rotor_strike", "fuel_leak_loop", "rain_loop", "alarm_bell_loop", "gpws_pull_up", "gpws_terrain", "gpws_sink_rate", "gpws_too_low_gear", "gpws_too_low_terrain", "gpws_dont_sink", "gpws_bank", "gpws_stall", "gpws_fire"
         };
 
         /// <summary>The recordings that could not be loaded.</summary>
@@ -113,6 +113,8 @@ namespace PlaneCrash
             scrape = Loop(host, "metal_scrape_loop");
             dirt = Loop(host, "dirt_slide_loop");
             leak = Loop(host, "fuel_leak_loop");
+            rain = Loop(host, "rain_loop", false);
+            bell = Loop(host, "alarm_bell_loop", false);
             for (int i = 0; i < voices.Length; i++) voices[i] = Emitter(host, "one-off " + i, false, true);
         }
 
@@ -201,6 +203,50 @@ namespace PlaneCrash
         void Later(string name, float wait, float volume, Vector3 at, float pitch = 1f) =>
             coming.Add(new Queued { name = name, when = clock + wait, volume = volume, pitch = pitch, at = at });
 
+        /// <summary>Rain on the ground and over the roof, 0 to 1. Everything else stays as it is.</summary>
+        public void Weather(float rainAmount, float dt)
+        {
+            if (rain == null) return;
+            rain.volume = Mathf.MoveTowards(rain.volume, Mathf.Clamp01(rainAmount) * 0.55f, dt * 0.4f);
+            rain.pitch = 0.95f + rainAmount * 0.1f;
+        }
+
+        /// <summary>A rumble of thunder from somewhere over there.</summary>
+        public void Thunder(Vector3 listener)
+        {
+            if (!clips.ContainsKey("explosion_big")) return;
+            Vector3 away = Quaternion.Euler(0f, Between(0f, 360f), 0f) * Vector3.forward * 400f;
+            Play("explosion_big", Between(0.22f, 0.4f), listener + away, Between(0.42f, 0.6f));
+        }
+
+        float callGap, callHold;
+        string lastCall;
+
+        /// <summary>The cockpit warnings: the ground-proximity voice and the fire bell. All of it is in your ears, not out in the world.</summary>
+        void Cockpit(Aircraft a, float fire, bool live, float dt)
+        {
+            callGap -= dt;
+            bool crashed = a.altitude < 0.5f && a.airspeed < 20f;
+            bool flying = live && a.airspeed > 45f && !a.frame.helicopter && !crashed;
+            float alt = a.altitude, sink = -a.verticalSpeed;
+            string call = null;
+            if (flying && !(Torn(a) > 3))
+            {
+                if (alt < 300f && sink > 14f + alt * 0.12f && alt > 12f) call = sink > 25f ? "gpws_pull_up" : "gpws_sink_rate";
+                else if (alt < 120f && alt > 12f && sink > 5f) call = "gpws_terrain";
+                else if (alt < 90f && alt > 12f && !a.gearDown && a.airspeed < 100f) call = "gpws_too_low_gear";
+                else if (alt < 150f && alt > 12f && sink > 2f && a.airspeed < 130f && a.gearDown) call = "gpws_dont_sink";
+            }
+            if (call != null && callGap <= 0f && clips.ContainsKey(call))
+            {
+                Play(call, 0.9f, ear, 1f);
+                callGap = call == "gpws_pull_up" ? 1.1f : 2.2f;
+                lastCall = call;
+            }
+            // the fire bell rings while anything within earshot of the cockpit is burning, until the fire is out
+            bell.volume = Mathf.MoveTowards(bell.volume, live && fire > 0.08f && !crashed ? 0.5f : 0f, dt * 2f);
+        }
+
         public void Gear()
         {
             Vector3 at = heard != null ? (Vector3)(float3)heard.centre : ear;
@@ -269,6 +315,7 @@ namespace PlaneCrash
         {
             ear = listener;
             if (aircraft != heard) Listen(aircraft);
+            Cockpit(aircraft, fire, timeScale > 0f, dt);
             clock += dt;
             bool live = timeScale > 0f;
             float pitch = Mathf.Lerp(0.35f, 1f, Mathf.Clamp01(timeScale));       // slow motion drags everything down

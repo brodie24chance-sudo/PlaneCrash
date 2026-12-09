@@ -91,21 +91,40 @@ namespace PlaneCrash
         static Mesh Sheet(System.Random random)
         {
             float R(float a, float b) => a + (float)random.NextDouble() * (b - a);
-            int sides = random.Next(6, 10);
+            int sides = random.Next(7, 11);
+            const float thick = 0.03f;
+            // two rings (inner and rim) plus the middle, crumpled and curled so it is never a flat plate
+            float curl = R(-0.5f, 0.5f), twist = R(-0.4f, 0.4f), phase = R(0f, 6f);
+            Vector3 Lift(Vector3 p, float edge)
+            {
+                p.y += (p.x * p.x * curl + p.x * p.z * twist) * 0.6f + Mathf.Sin(p.x * 5f + phase) * Mathf.Cos(p.z * 6f + phase) * 0.05f * edge;
+                return p;
+            }
             var rim = new Vector3[sides];
+            var inner = new Vector3[sides];
             for (int i = 0; i < sides; i++)
             {
                 float angle = (i + R(-0.3f, 0.3f)) * Mathf.PI * 2f / sides;
-                float radius = R(0.2f, 0.66f);
-                rim[i] = new Vector3(Mathf.Cos(angle) * radius * 1.35f, R(-0.16f, 0.16f), Mathf.Sin(angle) * radius);
+                float radius = R(0.22f, 0.66f);
+                var outer = new Vector3(Mathf.Cos(angle) * radius * 1.35f, 0f, Mathf.Sin(angle) * radius);
+                rim[i] = Lift(outer, 1f);
+                inner[i] = Lift(outer * 0.5f + new Vector3(R(-0.05f, 0.05f), 0f, R(-0.05f, 0.05f)), 0.5f);
             }
-            var middle = new Vector3(0, R(0.05f, 0.18f), 0);
+            Vector3 middle = Lift(Vector3.zero, 0f);
+            Vector3 d = Vector3.down * thick;
             var v = new List<Vector3>();
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 e) { v.Add(a); v.Add(b); v.Add(c); v.Add(a); v.Add(c); v.Add(e); }
             for (int i = 0; i < sides; i++)
             {
-                Vector3 a = rim[i], b = rim[(i + 1) % sides];
-                v.Add(middle); v.Add(b); v.Add(a);
-                v.Add(middle + Vector3.down * 0.02f); v.Add(a + Vector3.down * 0.02f); v.Add(b + Vector3.down * 0.02f);
+                int j = (i + 1) % sides;
+                // top: middle fan, then the ring of quads out to the rim
+                v.Add(middle); v.Add(inner[j]); v.Add(inner[i]);
+                Quad(inner[i], inner[j], rim[j], rim[i]);
+                // underside, reversed
+                v.Add(middle + d); v.Add(inner[i] + d); v.Add(inner[j] + d);
+                Quad(inner[i] + d, rim[i] + d, rim[j] + d, inner[j] + d);
+                // the cut edge, so it has thickness
+                Quad(rim[i], rim[j], rim[j] + d, rim[i] + d);
             }
             return Build(v);
         }
@@ -225,6 +244,15 @@ namespace PlaneCrash
                         p.floorAge = 3;
                         p.floor = ground.Height(p.position.x, p.position.z) + p.size * 0.1f;
                     }
+                    float waterLevel = GroundField.WaterLevel;
+                    if (p.floor < waterLevel - 0.2f && p.position.y < waterLevel + 0.05f)
+                    {
+                        // in the water: slowed hard, and the light stuff floats where the heavy sinks
+                        p.velocity /= 1f + 4f * dt;
+                        if (p.light != 0 || p.group % Shapes < 3) { p.velocity.y += (waterLevel - p.position.y) * 9f * dt; p.velocity.y *= 1f - 2f * dt; }
+                        p.spin *= 1f - 1.5f * dt;
+                        if (p.light != 0 && math.lengthsq(p.velocity) < 0.3f) p.asleep = 1;
+                    }
                     if (p.position.y <= p.floor)
                     {
                         p.position.y = p.floor;
@@ -242,13 +270,18 @@ namespace PlaneCrash
                             p.spin *= friction;
                             if (math.lengthsq(p.velocity) < 1f)
                             {
-                                // comes to rest lying flat
+                                // comes to rest lying on the slope it landed on, a little sunk into soft ground
                                 p.asleep = 1;
+                                float hx = ground.Height(p.position.x + 1f, p.position.z) - ground.Height(p.position.x - 1f, p.position.z);
+                                float hz = ground.Height(p.position.x, p.position.z + 1f) - ground.Height(p.position.x, p.position.z - 1f);
+                                float3 normal = math.normalize(new float3(-hx * 0.5f, 1f, -hz * 0.5f));
                                 float3 up = math.mul(p.rotation, new float3(0, 1, 0));
-                                float3 turn = math.cross(up, new float3(0, 1, 0));
+                                if (up.y < 0f && p.group % Shapes >= 3) up = -up;
+                                float3 turn = math.cross(up, normal);
                                 float sine = math.length(turn);
                                 if (sine > 1e-4f)
-                                    p.rotation = math.normalize(math.mul(quaternion.AxisAngle(turn / sine, math.atan2(sine, up.y)), p.rotation));
+                                    p.rotation = math.normalize(math.mul(quaternion.AxisAngle(turn / sine, math.atan2(sine, math.dot(up, normal))), p.rotation));
+                                if (p.light == 0) p.position.y -= p.size * 0.06f;
                             }
                         }
                     }

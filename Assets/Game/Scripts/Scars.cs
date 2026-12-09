@@ -62,7 +62,7 @@ namespace PlaneCrash
                     if (into > (wheel ? 9f : 12f)) cracks.Add(new float3(p.xz, math.saturate((into - 9f) / 40f)));
                     // only some points gouge, so it is left with holes and not one flat dug-up patch
                     if (!wheel && into > 17f && math.frac(i * 0.618034f) < 0.4f)
-                        ground.Dig(p.x, p.z, -math.min(0.14f + (into - 17f) * 0.012f, 0.6f), math.min(0.7f + (into - 17f) * 0.02f, 1.7f));
+                        ground.Dig(p.x, p.z, -math.min(0.14f + (into - 17f) * 0.02f, 1.5f), math.min(0.7f + (into - 17f) * 0.02f, 1.7f));
                     continue;
                 }
 
@@ -76,7 +76,7 @@ namespace PlaneCrash
                     if (slide > 3f) ground.Press(p.x, p.z, -0.13f, 0.5f);
                 }
                 else if (into > 14f)
-                    ground.Press(p.x, p.z, -math.min(0.25f + (into - 14f) * 0.03f, 1.8f), math.min(1.1f + (into - 14f) * 0.045f, 3.4f));
+                    ground.Press(p.x, p.z, -math.min(0.25f + (into - 14f) * 0.055f, 7f), math.min(1.1f + (into - 14f) * 0.07f, 6.5f));
                 else if (slide > 4f)
                 {
                     float depth = -math.min(0.14f + (slide - 4f) * 0.007f, 0.45f);

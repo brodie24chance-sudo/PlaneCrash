@@ -16,7 +16,7 @@ namespace PlaneCrash
     public class Forest
     {
         public const float Cell = 128f;
-        const float Spacing = 11.5f;
+        const float Spacing = 9.2f;
 
         public class Wood
         {
@@ -68,7 +68,7 @@ namespace PlaneCrash
                     float forest = noise.snoise(new float2(px, pz) / 340f + 2.7f) + noise.snoise(new float2(px, pz) / 90f) * 0.35f;
                     if (forest < 0.22f && pick > 0.012f) continue;
                     float h = GroundField.BaseHeight(px, pz);
-                    if (h > 260f || math.abs(GroundField.BaseHeight(px + 4f, pz) - h) > 2.6f || math.abs(GroundField.BaseHeight(px, pz + 4f) - h) > 2.6f) continue;
+                    if (h > 260f || h < GroundField.WaterLevel + 2.5f || math.abs(GroundField.BaseHeight(px + 4f, pz) - h) > 2.6f || math.abs(GroundField.BaseHeight(px, pz + 4f) - h) > 2.6f) continue;
                     list.Add(new Trunk { x = px, y = h, z = pz, size = size, spin = spin });
                 }
             return new Wood { key = Key(x, z), trees = list.ToArray(), down = new bool[list.Count], taken = new float[list.Count] };
